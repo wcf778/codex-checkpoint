@@ -6,6 +6,12 @@ const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { project, runner, checkpoint, roots, astra, fixture, readCurrent, complete, semantic, runCli, publicLine, asEnv } = require('./fixtures.cjs');
 
+let hasSQLite = false;
+try {
+  const {DatabaseSync, StatementSync} = require('node:sqlite');
+  hasSQLite = typeof DatabaseSync === 'function' && typeof StatementSync?.prototype.iterate === 'function';
+} catch {}
+
 test('refresh policy prioritizes revisions and bounds the age of useful updates', () => {
   const {parseChange,decide}=require('../hooks/policy.cjs');
   const entry=kind=>parseChange({kind,version:'A',fact:'literal ID42',reason:'R',status:'completed',evidence:'',next:''});
@@ -24,7 +30,7 @@ test('refresh policy prioritizes revisions and bounds the age of useful updates'
 });
 
 test('adaptive journal is scoped, deduplicates and retains a pre-window constraint through a revision',
-  {skip:Number(process.versions.node.split('.')[0])<24},()=>{
+  {skip:!hasSQLite},()=>{
   const f=fixture(publicLine('Start A'));
   const env={...asEnv(f),CODEX_THREAD_ID:'session-1',astraProfile:{every:3,adaptive:true}};
   fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify({mode:'astra',strategy:'adaptive',every:3,roots:[f.workspace]}));
@@ -69,12 +75,14 @@ test('fixed profile remains the default and never starts an event store',()=>{
   const env={...asEnv(f),CODEX_THREAD_ID:'session-1'};
   fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify({mode:'astra',every:3,roots:[f.workspace]}));
   checkpoint.handleHook(f.event('UserPromptSubmit'),env);
-  assert.match(runCli(f,['events'],env).stderr,/adaptive root/);
+  const events = runCli(f,['events'],env);
+  assert.equal(events.status,1);
+  assert.match(events.stderr,hasSQLite ? /adaptive root/ : /node:sqlite.*Node.js/);
   assert.equal(fs.existsSync(path.join(checkpoint.resolveContext(f.event('UserPromptSubmit'),env).sessionDir,'events.sqlite')),false);
 });
 
 test('adaptive timeouts defer an unchanged retry, preserve corrections and allow a new revision immediately',
-  {skip:Number(process.versions.node.split('.')[0])<24},()=>{
+  {skip:!hasSQLite},()=>{
   const f=fixture(publicLine('Start A'));
   const env={...asEnv(f),CODEX_THREAD_ID:'session-1',astraProfile:{every:3,adaptive:true}};
   fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify({mode:'astra',strategy:'adaptive',every:3,roots:[f.workspace]}));
@@ -166,7 +174,7 @@ test('show reads the registered generation listed by history and rejects malform
 });
 
 test('adaptive planning validates only new events until a refresh needs earlier constraints',
-  {skip:Number(process.versions.node.split('.')[0])<24},()=>{
+  {skip:!hasSQLite},()=>{
   const journal = require('../hooks/journal.cjs');
   const {DatabaseSync} = require('node:sqlite');
   const f = fixture(publicLine('poll','AgentMessage'));

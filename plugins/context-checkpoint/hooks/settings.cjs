@@ -15,8 +15,8 @@ const fields = new Set(['mode','roots','every','strategy','fallback','model','su
 
 function sqlite() {
   try {
-    const { DatabaseSync } = require('node:sqlite');
-    if (typeof DatabaseSync === 'function') return DatabaseSync;
+    const { DatabaseSync, StatementSync } = require('node:sqlite');
+    if (typeof DatabaseSync === 'function' && typeof StatementSync?.prototype.iterate === 'function') return DatabaseSync;
   } catch {}
   throw Error('Adaptive summaries and record/events require node:sqlite. Use Node.js 24.15+ with SQLite or set strategy to fixed.');
 }

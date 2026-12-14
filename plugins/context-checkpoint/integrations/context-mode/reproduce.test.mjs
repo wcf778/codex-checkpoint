@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, rmSync, readFileSync, copyFileSync } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import cc from '../../hooks/context-checkpoint.cjs';
+import {lookup,readEvidence} from './evidence.mjs';
+
+test('index once, recover the reference and verify the original row', async t => {
+  const tmp=mkdtempSync(path.join(os.tmpdir(),'checkpoint-'));
+  const cwd=process.cwd(), previous=process.env.CODEX_HOME;
+  t.after(()=>{
+    process.chdir(cwd);
+    if (previous) process.env.CODEX_HOME=previous; else delete process.env.CODEX_HOME;
+    rmSync(tmp,{recursive:true,force:true});
+  });
+  process.env.CODEX_HOME=tmp;
+  const repo=path.join(tmp,'project'), file='outputs/result.log';
+  mkdirSync(path.join(repo,'outputs'),{recursive:true});
+  process.chdir(repo);
+  writeFileSync(path.join(tmp,'context-checkpoint.json'),JSON.stringify({mode:'astra',roots:[process.cwd()],every:3}));
+  const record='TASK817 status=unverified value=-0.00420';
+  const block=('P'.repeat(1023)+'\n').repeat(64);
+  writeFileSync(file,block.repeat(16)+record+'\n');
+  const a=await lookup(file,'v1','TASK817');
+  assert.equal(a.text,record);
+  assert.equal(a.ref.line,1025);
+  assert.equal(a.indexed,2);
+  const b=await lookup(file,'v1','TASK817');
+  assert.equal(b.indexed,0);
+  assert.equal(b.reused,2);
+  assert.deepEqual(a.ref,b.ref);
+  const note=JSON.stringify(a.ref);
+  const transcript=path.join(tmp,'rollout.jsonl');
+  writeFileSync(transcript,'{"turn":1}\n');
+  const env={...process.env,CONTEXT_CHECKPOINT_DATA_DIR:path.join(tmp,'state'),CONTEXT_CHECKPOINT_SIDECAR_EVERY:'0',CODEX_THREAD_ID:'fixture'};
+  const event=hook_event_name=>({session_id:'fixture',turn_id:'1',cwd:process.cwd(),transcript_path:transcript,hook_event_name,trigger:'manual',source:'compact'});
+  const loop=()=>{for(const h of ['PreCompact','PostCompact']) cc.handleHook(event(h),env);};
+  loop();
+  // Run the real CLI in a directory that has no MCP packages or adapter.
+  for(const dir of ['hooks','schemas']) mkdirSync(path.join(tmp,dir));
+  const root=fileURLToPath(new URL('../..',import.meta.url));
+  for(const src of ['hooks/astra.cjs','hooks/context-checkpoint.cjs','hooks/contract.cjs','schemas/semantic-checkpoint.schema.json'])
+    copyFileSync(path.join(root,src),path.join(tmp,src));
+  const result=spawnSync(process.execPath,[path.join(tmp,'hooks/context-checkpoint.cjs'),'refresh'],{
+    env, encoding:'utf8', input:JSON.stringify({...cc.emptySemantic(),goal:'Inspect TASK817',current_progress:[record,note],next_actions:['Read evidence']})
+  });
+  assert.equal(result.status,0,result.stderr);
+  appendFileSync(transcript,'{"event":"next"}\n');
+  loop();
+  const payload=cc.handleHook(event('SessionStart'),env).hookSpecificOutput.additionalContext;
+  const ref=JSON.parse(payload.split('\n').find(l=>l.startsWith('- {"project":')).slice(2));
+  assert.equal(readEvidence(ref),record);
+  assert.equal(cc.handleHook(event('SessionStart'),env),null);
+  appendFileSync(file,'TASK818 additional result\n');
+  assert.throws(()=>readEvidence(ref),/stale/);
+  const c=await lookup(file,'v1','TASK818');
+  assert.equal(c.indexed,1);
+  assert.equal(c.reused,1);
+  assert.equal((await lookup(file,'v2','TASK818')).indexed,2);
+  writeFileSync('outputs/new.csv','\uFEFFid,value\r\nTEST999,0.09\r\n');
+  assert.ok((await lookup('outputs/new.csv','v1','TEST999')).text.includes('0.09'));
+  await assert.rejects(lookup('outputs/../rollout.jsonl','v1','x'),/approved/);
+  await assert.rejects(lookup('outputs/secrets.log','v1','x'),/approved/);
+  writeFileSync('outputs/unsafe.log','Authorization: Bearer abc\n');
+  await assert.rejects(lookup('outputs/unsafe.log','v1','abc'),/sensitive/);
+  assert.throws(()=>readEvidence({...c.ref,project:'another'}),/scope/);
+  assert.throws(()=>readEvidence({...c.ref,line:2}),/row/);
+  console.log(JSON.stringify({bytes:Buffer.byteLength(block)*16+record.length+1,first:a.indexed,repeat:b.indexed,append:c.indexed,restored:record}));
+});

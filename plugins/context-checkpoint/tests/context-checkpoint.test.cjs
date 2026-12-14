@@ -2300,3 +2300,68 @@ test('schema help and live validation agree on total and single-line Unicode', (
   assert.equal(r.maxTotalCharacters,2000);
   assert.throws(()=>checkpoint.validateSemantic(semantic('invisible\u2028heading')),/single-line/);
 });
+
+test('refresh policy prioritizes revisions and bounds the age of useful updates', () => {
+  const {parseChange,decide}=require('../hooks/policy.cjs');
+  const entry=kind=>parseChange({kind,version:'A',fact:'literal ID42',reason:'R',status:'completed',evidence:'',next:''});
+  assert.throws(()=>parseChange({...entry('validation'),status:'verified'}),/evidence/);
+  assert.throws(()=>parseChange({...entry('decision'),reason:''}),/reason/);
+  assert.throws(()=>parseChange({...entry('phase'),secret:'value'}),/unknown/);
+  assert.equal(decide(0,0,[],[]),'first');
+  assert.equal(decide(1,1,[],['改为 B']),'correction');
+  for(const k of ['goal','constraint','correction','version','freeze','decision','validation']) assert.equal(decide(1,1,[entry(k)],[]),'change');
+  for(const k of ['phase','failure']) {
+    assert.equal(decide(1,1,[entry(k)],[]),null);
+    assert.equal(decide(2,2,[entry(k)],[]),'phase');
+  }
+  assert.equal(decide(8,8,[entry('poll')],['进度？']),null);
+  assert.equal(decide(3,3,[entry('progress')],[]),'age');
+});
+
+test('adaptive journal is scoped, deduplicates and retains a pre-window constraint through a revision',
+  {skip:Number(process.versions.node.split('.')[0])<24},()=>{
+  const f=fixture(publicLine('Start A'));
+  const env={...asEnv(f),CODEX_THREAD_ID:'session-1',astraProfile:{every:3,adaptive:true}};
+  fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify({mode:'astra',strategy:'adaptive',every:3,roots:[f.workspace]}));
+  checkpoint.handleHook(f.event('UserPromptSubmit'),env);
+  const record=(kind,fact,version='A')=>{
+    const r=spawnSync(process.execPath,[runner,'record'],{cwd:f.workspace,env,encoding:'utf8',
+      input:JSON.stringify({kind,fact,version,status:'unverified',evidence:'reports/file.csv',next:'check 123',reason:'test'})});
+    assert.equal(r.status,0,r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  assert.equal(record('constraint','fixed Si 110/1').duplicate,false);
+  assert.equal(record('constraint','fixed Si 110/1').duplicate,true);
+  record('decision','obsolete decision');
+  const calls=[];
+  const deps={spawnSync(cmd,args,opts){
+    calls.push(opts.input);
+    fs.writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify(semantic('task '+calls.length)));
+    return {status:0};
+  }};
+  const step=n=>{
+    complete(f,'t'+n,'session-1',env,deps);
+    return checkpoint.handleHook({...f.event('SessionStart'),source:'compact'},env);
+  };
+  assert.ok(step(1));
+  fs.appendFileSync(f.transcript,publicLine('poll','AgentMessage'));
+  assert.equal(step(2),null);
+  fs.appendFileSync(f.transcript,publicLine('换版为 B')+publicLine('X'.repeat(30000),'AgentMessage'));
+  record('correction','B unverified','B');
+  assert.ok(step(3));
+  assert.equal(calls.length,2);
+  assert.match(calls[1],/fixed Si 110\/1/);
+  assert.match(calls[1],/B unverified/);
+  assert.doesNotMatch(calls[1],/obsolete decision|task 1/);
+  fs.writeFileSync(f.transcript,publicLine('Different source'));
+  assert.match(runCli(f,['events'],env).stderr,/changed transcript/);
+});
+
+test('fixed profile remains the default and never starts an event store',()=>{
+  const f=fixture(publicLine('isolated'));
+  const env={...asEnv(f),CODEX_THREAD_ID:'session-1'};
+  fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify({mode:'astra',every:3,roots:[f.workspace]}));
+  checkpoint.handleHook(f.event('UserPromptSubmit'),env);
+  assert.match(runCli(f,['events'],env).stderr,/adaptive root/);
+  assert.equal(fs.existsSync(path.join(checkpoint.resolveContext(f.event('UserPromptSubmit'),env).sessionDir,'events.sqlite')),false);
+});

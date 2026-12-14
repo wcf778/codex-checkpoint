@@ -48,7 +48,6 @@ $context-checkpoint 刷新当前任务检查点
 
 该 Skill 只支持显式调用，可能不会出现在初始自动 Skill 列表中。安装或更新后，请在新任务中选择 `$context-checkpoint`；若仍看不到新版本，再重启 Codex。
 
-仓库与 marketplace 名称是 `codex-checkpoint`。为保持兼容，安装后的插件 id 仍为 `context-checkpoint`。如需使用推荐的原生 compact 提示词，请将 [`plugins/context-checkpoint/examples/codex-config.toml`](plugins/context-checkpoint/examples/codex-config.toml) 合并到目标仓库的 `.codex/config.toml`。
 
 ## GPT-6.3 Astra 项目模式（可选）
 
@@ -193,7 +192,8 @@ node hooks/context-checkpoint.cjs history --thread-id <selector>
 node hooks/context-checkpoint.cjs show --thread-id <selector>
 node hooks/context-checkpoint.cjs show-context --thread-id <selector>
 node hooks/context-checkpoint.cjs show --generation <n> --thread-id <selector>
-node hooks/context-checkpoint.cjs semantic --input checkpoint.json --thread-id <selector>
+node hooks/context-checkpoint.cjs refresh --schema
+node hooks/context-checkpoint.cjs refresh --thread-id <selector> < checkpoint.json
 ```
 
 同一工作区存在多个 thread 时，手动命令不会猜测。将 `sessions` 返回的 `selector` 传给 `--thread-id`。子任务 selector 使用 `agent:<encoded-session-id>:<encoded-agent-id>`；`--session-id` 仅保留为根任务兼容别名。
@@ -205,7 +205,6 @@ node hooks/context-checkpoint.cjs semantic --input checkpoint.json --thread-id <
 
 如需检查其他身份，可仅为该命令将 `CONTEXT_CHECKPOINT_DATA_DIR` 设为 `PLUGIN_DATA/workspaces/<identity>/context-checkpoint`；使用 fallback 布局时则设为 `CODEX_HOME/plugin-data/context-checkpoint/workspaces/<identity>`。
 
-恢复 payload 遵循共享的字段级 JSON Schema。Goal 必须是非空单行文本；Next actions 必须包含一至三条非空单行项；其他数组可以为空。每项最长 512 个字符，去重后所有字段合计最多 2000 个 Unicode 字符，字段内完全相同的条目会去重。恢复顺序固定为 Goal、Constraints、Do not retry、Acceptance criteria、Next actions、Current progress、Decisions、Open questions。
 
 `additionalContextLimit: 2500` 仍是宿主的近似 Token 阈值；更大的 Hook context 由 Codex 处理。`semantic_source=manual` 或 `sidecar` 只表示来源，不表示已经审阅，因此都标记为 `unreviewed`。
 
@@ -252,9 +251,23 @@ $env:CONTEXT_CHECKPOINT_SIDECAR_MIN_BYTES = '32768'
 
 ```bash
 cd plugins/context-checkpoint
-npm test
-npm run benchmark
+npm ci --ignore-scripts
+npm run check
 ```
+
+### 可选集成
+
+在插件目录使用 Node.js 24.15+ 执行以下离线复现实例。安装依赖时需要 npm 网络访问。
+
+```sh
+cd integrations/context-mode
+npm ci --ignore-scripts
+npm test
+```
+
+预期输出含 `"first":2,"repeat":0,"append":1`。仅在已配置的项目根目录对允许索引的本地输出使用 `node <adapter>/evidence.mjs find outputs/run.log v1 TASK817`。将返回的 JSON 交给 `node <adapter>/evidence.mjs read` 的标准输入可核实来源。索引保存在用户数据目录。上游 context-mode 2.2.20 是独立依赖，使用其自身许可。
+
+默认策略为 fixed。实验性 `strategy: "adaptive"` 依赖 Node.js 24.15+。使用 `node hooks/context-checkpoint.cjs record --schema` 查看事件格式，用 `record` 从标准输入保存变更，用 `events` 查看当前线程的记录。
 
 `npm run benchmark:semantic` 是独立的 sidecar 质量探针。它会调用已配置的 Codex 模型/网络，因此刻意不纳入确定性测试和发布门禁。
 

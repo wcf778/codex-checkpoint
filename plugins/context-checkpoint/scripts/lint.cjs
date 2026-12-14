@@ -30,3 +30,22 @@ for (const file of list.stdout.split('\0').filter(Boolean)) {
     assert.equal(file,'plugins/context-checkpoint/skills/context-checkpoint/SKILL.md','add a regression check instead of a new instruction file');
   }
 }
+assert.ok(Buffer.byteLength(policy)<=100, 'keep only explicit invocation policy');
+assert.ok(!plugin.interface.longDescription);
+assert.ok(!fs.existsSync(path.join(root,'examples/codex-config.toml')));
+assert.match(skill,/refresh --schema/);
+assert.doesNotMatch(skill,/SIDECAR_|semantic_generation|max(?:imum)? \d+|\d+ characters|ctx_index/);
+for(const lang of ['README.md','README.zh-CN.md']) {
+  const text=fs.readFileSync(path.join(repo,lang),'utf8');
+  assert.doesNotMatch(text,/examples\/codex-config\.toml/);
+}
+assert.ok(Buffer.byteLength(skill.replace(/\r\n/g,'\n')) <= 256,'Agent entry exceeds the measured minimal variant');
+const runner=path.join(root,'hooks/context-checkpoint.cjs');
+const r=spawnSync(process.execPath,[runner,'refresh','--schema'],{encoding:'utf8'});
+assert.equal(r.status,0,r.stderr);
+assert.deepEqual(JSON.parse(r.stdout).schema,schema);
+assert.equal(path.resolve(root,'skills/context-checkpoint','../../hooks/context-checkpoint.cjs'),runner);
+for (const p of list.stdout.split('\0').filter(Boolean)) {
+  if (/^(?:\.github\/instructions\/|\.cursor\/rules\/)|\/(?:prompts|instructions)\/.*\.md$|(?:^|\/)\.cursorrules$/i.test(p))
+    assert.fail('Unexpected agent prose: '+p);
+}

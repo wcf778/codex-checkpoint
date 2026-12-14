@@ -996,8 +996,17 @@ function reconcileCompletedCheckpoint(ctx, input, env, checkpoint, meta) {
 
 function automaticNote(checkpoint, ctx, env, deps, meta) {
   const delta = checkpoint.transcript_delta;
-  if (delta.status !== 'referenced' || checkpoint.semantic_generation === checkpoint.generation
-    || (meta.completed_generations || 0) % env.astraProfile.every !== 0) return;
+  if (delta.status !== 'referenced' || checkpoint.semantic_generation === checkpoint.generation) return;
+  let plan;
+  if (env.astraProfile.adaptive) {
+    plan = require('./journal.cjs').plan(ctx, checkpoint, meta, sameTranscriptSource);
+    checkpoint.pending_signal = plan.pending;
+    if (!plan.reason) {
+      checkpoint.sidecar = {status:'skipped', reason:'no-material-change'};
+      writeCheckpoint(ctx, checkpoint);
+      return;
+    }
+  } else if ((meta.completed_generations || 0) % env.astraProfile.every !== 0) return;
   const prior = checkpoint.semantic_transcript;
   let usePrior = false;
   if (checkpoint.semantic_generation > 0 && prior && delta.mode === 'append' && prior.end_offset <= delta.end_offset) {
@@ -1007,11 +1016,20 @@ function automaticNote(checkpoint, ctx, env, deps, meta) {
   }
   const started = Date.now();
   checkpoint.sidecar = astra.summarize({
-    delta, previous: usePrior ? checkpoint.semantic : null, start: usePrior ? prior.end_offset : 0,
+    delta, previous: usePrior && !plan?.corrected ? checkpoint.semantic : null,
+    changes: plan?.changes, start: usePrior ? prior.end_offset : 0,
     ctx, env, codex: env.CONTEXT_CHECKPOINT_CODEX_BIN || executableOnPath('codex', env),
     spawn: deps.spawnSync, validate: validateSemantic,
   });
   checkpoint.sidecar.duration_ms = Date.now() - started;
+  if (plan) {
+    checkpoint.sidecar.reason = plan.reason;
+    if (checkpoint.sidecar.status === 'completed') {
+      checkpoint.event_cursor = plan.cursor;
+      checkpoint.last_note_at = (meta.completed_generations || 0) + 1;
+      checkpoint.pending_signal = false;
+    }
+  }
   if (checkpoint.sidecar.status === 'completed') {
     checkpoint.semantic = checkpoint.sidecar.semantic;
     delete checkpoint.sidecar.semantic;
@@ -1087,6 +1105,10 @@ function handlePreCompact(input, env, deps) {
       semantic_source: previous?.semantic_source || 'empty',
       semantic_transcript: previous?.semantic_transcript || null,
       sidecar: { status: 'disabled' },
+      ...(env.astraProfile?.adaptive && transcriptDelta.mode === 'append' ? {
+        event_cursor:previous?.event_cursor || 0, last_note_at:previous?.last_note_at || 0,
+        pending_signal:previous?.pending_signal || false,
+      } : {}),
     };
     meta.generation = generation;
     meta.pending_turn_id = input.turn_id;
@@ -1105,7 +1127,13 @@ function handlePreCompact(input, env, deps) {
       writeJson(ctx.meta, meta);
     }
 
-    if (env.astraProfile) automaticNote(checkpoint, ctx, env, deps, meta);
+    if (env.astraProfile) {
+      try { automaticNote(checkpoint, ctx, env, deps, meta); }
+      catch (error) {
+        checkpoint.sidecar = {status:'failed',error:error.code || 'local-policy'};
+        writeCheckpoint(ctx,checkpoint);
+      }
+    }
     const backlog = sidecarDue(checkpoint, meta, env)
       ? collectUnseenDeltas(ctx, meta.semantic_generation || 0, checkpoint)
       : null;
@@ -1613,7 +1641,12 @@ function runCli(argv, env) {
     process.stdout.write(JSON.stringify({ schema, maxTotalCharacters: total }) + '\n');
     return;
   }
-  const refresh = command === 'refresh';
+  const event = command === 'record' || command === 'events';
+  if (event && argv.includes('--schema')) {
+    process.stdout.write(JSON.stringify(require('./policy.cjs').schema)+'\n');
+    return;
+  }
+  const refresh = command === 'refresh' || event;
   const requested = option(argv, '--thread-id');
   const selector = requested || (refresh && env.CODEX_THREAD_ID) || null;
   if (refresh && (!selector || argv.includes('--session-id') ||
@@ -1626,6 +1659,24 @@ function runCli(argv, env) {
   const ctx = cliContext(env, selector, option(argv, '--session-id'));
   const checkpoint = readJson(ctx.current);
   if (!checkpoint) throw new Error('checkpoint state is missing');
+  if (event) {
+    if (!env.astraProfile?.adaptive || checkpoint.agent_id || logicalThreadId(checkpoint)!==selector ||
+      checkpoint.workspace_before.identity !== ctx.workspace.identity) throw Error('adaptive root thread required');
+    const journal = require('./journal.cjs');
+    const result = withLock(ctx.lock,()=>{
+      const current = readJson(ctx.current);
+      if (!['complete','registered'].includes(current.status)) throw Error('checkpoint in progress');
+      const d = current.transcript_delta;
+      const stat = fs.statSync(d.path);
+      if (!sameTranscriptSource(d.path,stat,{path:d.path,offset:d.end_offset,source_identity:d.source_identity})) throw Error('changed transcript');
+      if (command==='events') return journal.history(ctx,{...d,end_offset:stat.size},sameTranscriptSource);
+      return journal.record(ctx,JSON.parse(fs.readFileSync(0,'utf8')),
+        {path:d.path,offset:stat.size,source_identity:transcriptIdentity(d.path,stat)});
+    });
+    if (result?.action==='locked') throw Error('checkpoint locked');
+    process.stdout.write(JSON.stringify(result)+'\n');
+    return;
+  }
   if (command === 'status') {
     const backlog = collectUnseenDeltas(ctx, checkpoint.semantic_generation || 0, checkpoint);
     const meta = readJson(ctx.meta, {});
@@ -1757,13 +1808,13 @@ function runCli(argv, env) {
 }
 
 function main(argv = process.argv.slice(2), env = process.env) {
-  const cli = ['sessions', 'status', 'show', 'show-context', 'history', 'semantic', 'refresh'].includes(argv[0]);
+  const cli = ['sessions', 'status', 'show', 'show-context', 'history', 'semantic', 'refresh', 'record', 'events'].includes(argv[0]);
   try {
     // Skill shells may lack PLUGIN_DATA. Scoped hooks and the CLI must select
     // the same user-level workspace even when launched by different hosts.
     if (cli) {
       const scoped = astra.profile({cwd: process.cwd()}, env, true);
-      return runCli(argv, scoped ? { ...env, PLUGIN_DATA: undefined } : env);
+      return runCli(argv, scoped ? { ...env, astraProfile:scoped, PLUGIN_DATA: undefined } : env);
     }
     if (env.CONTEXT_CHECKPOINT_HOOK_ACTIVE === '1') return;
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));

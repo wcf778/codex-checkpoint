@@ -48,7 +48,6 @@ Compact before sending another normal prompt. A later prompt retires the pending
 
 The Skill is explicit-only and may not appear in the initial automatic Skill list. After an install or update, select `$context-checkpoint` in a new task; restart Codex if the updated Skill is still unavailable.
 
-The repository and marketplace are named `codex-checkpoint`. The installed plugin id remains `context-checkpoint` for compatibility. For the recommended native compact prompt, merge [`plugins/context-checkpoint/examples/codex-config.toml`](plugins/context-checkpoint/examples/codex-config.toml) into the target repository's `.codex/config.toml`.
 
 ## Optional GPT-6.3 Astra profile
 
@@ -193,7 +192,8 @@ node hooks/context-checkpoint.cjs history --thread-id <selector>
 node hooks/context-checkpoint.cjs show --thread-id <selector>
 node hooks/context-checkpoint.cjs show-context --thread-id <selector>
 node hooks/context-checkpoint.cjs show --generation <n> --thread-id <selector>
-node hooks/context-checkpoint.cjs semantic --input checkpoint.json --thread-id <selector>
+node hooks/context-checkpoint.cjs refresh --schema
+node hooks/context-checkpoint.cjs refresh --thread-id <selector> < checkpoint.json
 ```
 
 Manual commands refuse to guess when a workspace has multiple threads. Pass the `selector` returned by `sessions` to `--thread-id`. Child selectors use `agent:<encoded-session-id>:<encoded-agent-id>`; `--session-id` remains a root-task compatibility alias.
@@ -205,7 +205,6 @@ Manual commands refuse to guess when a workspace has multiple threads. Pass the 
 
 To inspect an alternate identity, set `CONTEXT_CHECKPOINT_DATA_DIR` for that command to `PLUGIN_DATA/workspaces/<identity>/context-checkpoint`, or to `CODEX_HOME/plugin-data/context-checkpoint/workspaces/<identity>` for the fallback layout.
 
-The recovery payload follows the shared field-level JSON Schema. Goal is a nonblank single line; Next actions contains one to three nonblank single-line items; other arrays may be empty. Items are capped at 512 characters (2000 total Unicode characters across deduplicated values) and exact duplicates are removed within each field. Restore order is Goal, Constraints, Do not retry, Acceptance criteria, Next actions, Current progress, Decisions, and Open questions.
 
 `additionalContextLimit: 2500` remains the host's approximate token threshold; larger hook context is handled by Codex. `semantic_source=manual` or `sidecar` identifies origin, not review status, so both are reported as `unreviewed`.
 
@@ -252,9 +251,23 @@ Use `sessions --storage` to inspect disk use. Override limits with `CONTEXT_CHEC
 
 ```bash
 cd plugins/context-checkpoint
-npm test
-npm run benchmark
+npm ci --ignore-scripts
+npm run check
 ```
+
+### Optional integration
+
+From the plugin directory with Node.js 24.15+, install the pinned dependencies and run the offline replay.
+
+```sh
+cd integrations/context-mode
+npm ci --ignore-scripts
+npm test
+```
+
+Expect `"first":2,"repeat":0,"append":1`. From an approved project root, use `node <adapter>/evidence.mjs find outputs/run.log v1 TASK817` only for local outputs approved for indexing. Pipe that JSON to `node <adapter>/evidence.mjs read` to verify the source. Data stays in the user index. The separate context-mode 2.2.20 dependency retains its own license.
+
+The strategy defaults to fixed. Experimental `strategy: "adaptive"` requires Node.js 24.15+. Inspect `node hooks/context-checkpoint.cjs record --schema`, pipe a change to `record`, or use `events` to inspect this thread.
 
 `npm run benchmark:semantic` is a separate sidecar-quality probe. It invokes the configured Codex model/network and is intentionally excluded from deterministic tests and release gates.
 

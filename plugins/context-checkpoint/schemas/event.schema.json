@@ -1,0 +1,14 @@
+{
+  "type":"object",
+  "additionalProperties":false,
+  "required":["kind","version","fact","reason","status","evidence","next"],
+  "properties":{
+    "kind":{"type":"string","enum":["goal","constraint","correction","version","freeze","decision","validation","failure","phase","progress","poll"]},
+    "version":{"type":"string","minLength":1,"maxLength":96},
+    "fact":{"type":"string","minLength":1,"maxLength":512},
+    "reason":{"type":"string","maxLength":512},
+    "status":{"type":"string","enum":["unknown","running","completed","unverified","verified","failed"]},
+    "evidence":{"type":"string","maxLength":1024},
+    "next":{"type":"string","maxLength":512}
+  }
+}

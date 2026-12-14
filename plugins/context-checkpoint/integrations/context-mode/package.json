@@ -1,0 +1,9 @@
+{
+  "name": "checkpoint-evidence-adapter",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=24.15.0"},
+  "scripts": {"test":"node --test reproduce.test.mjs"},
+  "dependencies":{"@modelcontextprotocol/sdk":"1.32.2","context-mode":"2.2.20"}
+}

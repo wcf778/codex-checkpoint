@@ -1,6 +1,6 @@
 {
   "name": "context-checkpoint",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Capture deterministic Codex compaction checkpoints, with optional semantic task-state recovery.",
   "author": {
     "name": "wcf778",
@@ -14,7 +14,6 @@
   "interface": {
     "displayName": "Codex Checkpoint",
     "shortDescription": "Mechanical checkpoints; optional semantic recovery.",
-    "longDescription": "Deterministic hooks record transcript deltas and workspace state. A manual skill or opt-in sidecar creates the bounded semantic checkpoint used for freshness-gated one-shot recovery.",
     "developerName": "wcf778",
     "category": "Productivity",
     "capabilities": ["Local", "Lifecycle hooks"],

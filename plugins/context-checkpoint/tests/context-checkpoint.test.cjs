@@ -2000,6 +2000,7 @@ test('recursion guard exits without creating checkpoint state', () => {
     env: {
       ...process.env,
       PLUGIN_ROOT: project,
+      CODEX_HOME: f.root,
       CONTEXT_CHECKPOINT_DATA_DIR: guardedData,
       CONTEXT_CHECKPOINT_HOOK_ACTIVE: '1',
     },
@@ -2021,6 +2022,7 @@ test('hook command accepts Codex JSON on stdin', () => {
     env: {
       ...process.env,
       PLUGIN_ROOT: project,
+      CODEX_HOME: f.root,
       CONTEXT_CHECKPOINT_DATA_DIR: commandData,
     },
   });

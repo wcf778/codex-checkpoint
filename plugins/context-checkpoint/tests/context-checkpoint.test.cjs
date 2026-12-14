@@ -2365,3 +2365,41 @@ test('fixed profile remains the default and never starts an event store',()=>{
   assert.match(runCli(f,['events'],env).stderr,/adaptive root/);
   assert.equal(fs.existsSync(path.join(checkpoint.resolveContext(f.event('UserPromptSubmit'),env).sessionDir,'events.sqlite')),false);
 });
+
+test('adaptive timeouts defer an unchanged retry, preserve corrections and allow a new revision immediately',
+  {skip:Number(process.versions.node.split('.')[0])<24},()=>{
+  const f=fixture(publicLine('Start A'));
+  const env={...asEnv(f),CODEX_THREAD_ID:'session-1',astraProfile:{every:3,adaptive:true}};
+  fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify({mode:'astra',strategy:'adaptive',every:3,roots:[f.workspace]}));
+  const calls=[];
+  const deps={spawnSync(cmd,args,opts){
+    calls.push(opts.input);
+    if ([2,4].includes(calls.length)) return {error:{code:'ETIMEDOUT'}};
+    fs.writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify(semantic('old note '+calls.length)));
+    return {status:0};
+  }};
+  const step=(n,change)=>{
+    if (n>1) fs.appendFileSync(f.transcript,change?publicLine('改为 '+change):publicLine('poll','AgentMessage'));
+    if (change) {
+      const r=spawnSync(process.execPath,[runner,'record'],{cwd:f.workspace,env,encoding:'utf8',
+        input:JSON.stringify({kind:'correction',fact:'use '+change,version:change,status:'unverified',evidence:'',next:'check',reason:'test'})});
+      assert.equal(r.status,0,r.stderr);
+    }
+    complete(f,'t'+n,'session-1',env,deps);
+    return checkpoint.handleHook({...f.event('SessionStart'),source:'compact'},env);
+  };
+  assert.ok(step(1));
+  assert.equal(step(2,'B'),null);
+  assert.equal(step(3),null);
+  assert.equal(step(4),null);
+  assert.equal(calls.length,2);
+  assert.ok(step(5));
+  assert.match(calls[2],/use B/);
+  assert.doesNotMatch(calls[2],/old note/);
+  assert.equal(step(6,'C'),null);
+  assert.ok(step(7,'D'));
+  assert.match(calls[4],/use D/);
+  assert.doesNotMatch(calls[4],/old note/);
+  assert.equal(step(8),null);
+  assert.equal(calls.length,5);
+});

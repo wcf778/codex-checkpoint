@@ -55,14 +55,20 @@ function plan(ctx,checkpoint,meta,valid) {
   const users = fresh.records.filter(r=>r.role==='user').map(r=>r.text);
   const completed = meta.completed_generations || 0;
   const age = completed+1-(checkpoint.last_note_at || 0);
-  const reason = decide(completed,age,pending,users) || (checkpoint.pending_signal && age>=3 ? 'age' : null);
+  const retry = checkpoint.retry;
+  const unseen = retry ? pending.filter(e=>e.id>retry.cursor) : pending;
+  const signal = decide(completed,age,unseen,users);
+  const urgent = signal==='change' || signal==='correction';
+  const reason = retry && !urgent
+    ? (completed+1 >= retry.after ? 'retry' : null)
+    : signal || (checkpoint.pending_signal && age>=3 ? 'age' : null);
   const revision = changes.findLast(e=>['version','correction'].includes(e.kind))?.id || 0;
   const relevant = changes.filter(e=>e.id>=revision || e.kind==='constraint');
   const constraints = relevant.filter(e=>e.kind==='constraint').slice(-8);
   const selected = [...new Set([...constraints,...relevant.slice(-12)])].sort((a,b)=>a.id-b.id);
   return {reason, cursor:changes.at(-1)?.id || cursor, changes:selected,
     pending:checkpoint.pending_signal || users.some(s=>!/^\s*(进度|状态|继续|progress|status|continue)[?？\s]*$/i.test(s)) || pending.length>0,
-    corrected:reason==='correction' || pending.some(e=>['correction','version','goal'].includes(e.kind))};
+    corrected:retry?.corrected || reason==='correction' || pending.some(e=>['correction','version','goal'].includes(e.kind))};
 }
 
 module.exports={record,history,plan};

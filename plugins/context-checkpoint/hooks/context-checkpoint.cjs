@@ -1028,6 +1028,10 @@ function automaticNote(checkpoint, ctx, env, deps, meta) {
       checkpoint.event_cursor = plan.cursor;
       checkpoint.last_note_at = (meta.completed_generations || 0) + 1;
       checkpoint.pending_signal = false;
+      delete checkpoint.retry;
+    } else if (checkpoint.sidecar.status === 'failed' && plan.pending) {
+      // Keep the successful cursor intact. A later priority event can preempt the delay.
+      checkpoint.retry = {cursor:plan.cursor, after:(meta.completed_generations || 0)+4, corrected:plan.corrected};
     }
   }
   if (checkpoint.sidecar.status === 'completed') {
@@ -1108,6 +1112,7 @@ function handlePreCompact(input, env, deps) {
       ...(env.astraProfile?.adaptive && transcriptDelta.mode === 'append' ? {
         event_cursor:previous?.event_cursor || 0, last_note_at:previous?.last_note_at || 0,
         pending_signal:previous?.pending_signal || false,
+        retry:previous?.retry,
       } : {}),
     };
     meta.generation = generation;

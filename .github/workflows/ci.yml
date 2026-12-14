@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/astra-compact]
   pull_request:
 
 permissions:
@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
       - run: npm test
 
   benchmark:

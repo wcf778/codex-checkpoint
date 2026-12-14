@@ -2265,3 +2265,38 @@ test('Scoped command and CLI share one root and ignore an unrelated workspace', 
   assert.equal(JSON.parse(visible.stdout)[0].status,'registered');
   assert.equal(fs.existsSync(path.join(f.pluginData,'workspaces')),false);
 });
+
+test('refresh binds the active thread, verifies saved payload and fails closed on bad evidence', () => {
+  const f = fixture();
+  complete(f);
+  const ctx = checkpoint.resolveContext(f.event('PreCompact'), f.env);
+  const before = fs.readFileSync(ctx.current);
+  const run = (id, args=[]) => spawnSync(process.execPath,[runner,'refresh',...args], {
+    cwd: f.workspace, env:{...f.env,CODEX_THREAD_ID:id}, encoding:'utf8', input:JSON.stringify(semantic())
+  });
+  assert.notEqual(run('').status,0);
+  assert.notEqual(run('other',['--thread-id','session-1']).status,0);
+  const delta = readCurrent(f).transcript_delta.delta_path;
+  const bytes = fs.readFileSync(delta);
+  fs.writeFileSync(delta,Buffer.alloc(bytes.length,65));
+  assert.match(run('session-1').stderr,/checksum mismatch/);
+  fs.unlinkSync(delta);
+  assert.match(run('session-1').stderr,/delta_file_missing/);
+  assert.deepEqual(fs.readFileSync(ctx.current),before);
+  fs.writeFileSync(delta,bytes);
+  const r = run('session-1');
+  assert.equal(r.status,0,r.stderr);
+  const receipt = JSON.parse(r.stdout);
+  assert.equal(receipt.thread,'session-1');
+  assert.equal(receipt.state,'saved');
+  assert.equal(receipt.payload,checkpoint.renderRestoreContext(readCurrent(f)));
+  assert.ok(receipt.compact_before_next_prompt);
+});
+
+test('schema help and live validation agree on total and single-line Unicode', () => {
+  const f = fixture();
+  const r = JSON.parse(runCli(f,['refresh','--schema']).stdout);
+  assert.deepEqual(r.schema,require('../schemas/semantic-checkpoint.schema.json'));
+  assert.equal(r.maxTotalCharacters,2000);
+  assert.throws(()=>checkpoint.validateSemantic(semantic('invisible\u2028heading')),/single-line/);
+});

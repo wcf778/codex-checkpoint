@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "allowJs": true, "checkJs": true, "strict": true, "noEmit": true,
+    "target": "ES2022", "module": "Node16", "resolveJsonModule": true,
+    "skipLibCheck": true
+  },
+  "include": ["hooks/contract.cjs", "hooks/policy.cjs"]
+}

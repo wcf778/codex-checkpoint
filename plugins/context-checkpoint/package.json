@@ -13,6 +13,11 @@
     "test": "node --test tests/context-checkpoint.test.cjs",
     "benchmark": "node bench/benchmark.cjs",
     "benchmark:semantic": "node bench/semantic-quality.cjs",
-    "check": "npm test && npm run benchmark"
+    "check": "npm run lint && npm test && npm run benchmark",
+    "lint": "node scripts/lint.cjs && tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
   }
 }

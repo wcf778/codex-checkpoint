@@ -7,18 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const SCHEMA_VERSION = 1;
-const SEMANTIC_KEYS = [
-  'acceptance_criteria',
-  'constraints',
-  'decisions',
-  'current_progress',
-  'negative_knowledge',
-  'open_questions',
-  'next_actions',
-];
-const SEMANTIC_GOAL_MAX = 200;
-const SEMANTIC_ITEMS_MAX = 3;
-const SEMANTIC_ITEM_MAX = 512;
+const { keys: SEMANTIC_KEYS, schema, total, validateSemantic } = require('./contract.cjs');
 const astra = require('./astra.cjs');
 const SIDECAR_VIEW_DUPLICATE_MIN_BYTES = 32 * 1024;
 
@@ -260,44 +249,6 @@ function dedupeSemantic(value) {
     if (Array.isArray(semantic[key])) semantic[key] = [...new Set(semantic[key])];
   }
   return semantic;
-}
-
-function validateSemantic(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('semantic checkpoint must be an object');
-  }
-  const allowed = new Set(['goal', ...SEMANTIC_KEYS]);
-  const extras = Object.keys(value).filter((key) => !allowed.has(key));
-  if (extras.length) throw new Error(`unsupported semantic keys: ${extras.join(', ')}`);
-  if (typeof value.goal !== 'string' || !/\S/.test(value.goal)) {
-    throw new Error('goal must be a non-empty string containing a non-whitespace character');
-  }
-  if (/[\r\n]/.test(value.goal)) throw new Error('goal must be a single-line string');
-  if (Array.from(value.goal).length > SEMANTIC_GOAL_MAX) {
-    throw new Error(`goal must be no longer than ${SEMANTIC_GOAL_MAX} characters`);
-  }
-  if (!Array.isArray(value.next_actions) || value.next_actions.length < 1) {
-    throw new Error('next_actions must be an array with at least 1 item');
-  }
-  for (const key of SEMANTIC_KEYS) {
-    if (!Array.isArray(value[key]) || value[key].length > SEMANTIC_ITEMS_MAX) {
-      throw new Error(`${key} must be an array with at most ${SEMANTIC_ITEMS_MAX} items`);
-    }
-    if (value[key].some((item) => typeof item !== 'string' || !/\S/.test(item))) {
-      throw new Error(`${key} items must be non-empty strings containing non-whitespace characters`);
-    }
-    if (value[key].some((item) => /[\r\n]/.test(item))) {
-      throw new Error(`${key} items must be single-line strings`);
-    }
-    if (value[key].some((item) => Array.from(item).length > SEMANTIC_ITEM_MAX)) {
-      throw new Error(`${key} items must be no longer than ${SEMANTIC_ITEM_MAX} characters`);
-    }
-  }
-  const clean = dedupeSemantic(value);
-  const length = [clean.goal, ...SEMANTIC_KEYS.flatMap(key => clean[key])]
-    .reduce((sum, text) => sum + Array.from(text).length, 0);
-  if (length > 2000) throw new Error('semantic payload exceeds 2000 characters; keep paths whole and remove repetition');
-  return clean;
 }
 
 function renderMarkdown(checkpoint) {
@@ -1658,7 +1609,21 @@ function runCli(argv, env) {
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     return;
   }
-  const ctx = cliContext(env, option(argv, '--thread-id'), option(argv, '--session-id'));
+  if (command === 'refresh' && argv.includes('--schema')) {
+    process.stdout.write(JSON.stringify({ schema, maxTotalCharacters: total }) + '\n');
+    return;
+  }
+  const refresh = command === 'refresh';
+  const requested = option(argv, '--thread-id');
+  const selector = requested || (refresh && env.CODEX_THREAD_ID) || null;
+  if (refresh && (!selector || argv.includes('--session-id') ||
+    (requested && env.CODEX_THREAD_ID && env.CODEX_THREAD_ID !== requested))) {
+    throw new Error('refresh requires a matching thread id');
+  }
+  if (command === 'semantic' && !requested && !option(argv, '--session-id')) {
+    throw new Error('semantic requires an explicit thread selector');
+  }
+  const ctx = cliContext(env, selector, option(argv, '--session-id'));
   const checkpoint = readJson(ctx.current);
   if (!checkpoint) throw new Error('checkpoint state is missing');
   if (command === 'status') {
@@ -1707,8 +1672,8 @@ function runCli(argv, env) {
     process.stdout.write(`${JSON.stringify(history, null, 2)}\n`);
     return;
   }
-  if (command === 'semantic') {
-    const inputPath = option(argv, '--input');
+  if (refresh || command === 'semantic') {
+    const inputPath = option(argv, '--input') || (refresh ? '-' : null);
     if (!inputPath) throw new Error('semantic requires --input <file|->');
     const raw = inputPath === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(inputPath), 'utf8');
     const semantic = validateSemantic(JSON.parse(raw));
@@ -1717,6 +1682,18 @@ function runCli(argv, env) {
       const meta = readJson(ctx.meta);
       if (!current || !['complete', 'registered'].includes(current.status)) {
         throw new Error('semantic requires a complete checkpoint');
+      }
+      if (refresh && logicalThreadId(current) !== selector) throw new Error('thread selector mismatch');
+      if (current.generation !== meta?.generation || current.workspace_before.identity !== ctx.workspace.identity) {
+        throw new Error('generation or workspace changed');
+      }
+      const backlog = collectUnseenDeltas(ctx, current.semantic_generation || 0, current);
+      if (!backlog.complete && !['delta_referenced', 'delta_skipped-too-large'].includes(backlog.reason)) {
+        throw new Error('unusable history: ' + backlog.reason);
+      }
+      if (backlog.complete) {
+        const failure = verifyDeltaChecksums(backlog.deltas);
+        if (failure) throw new Error(failure.error);
       }
       const cursor = current.status === 'registered'
         ? { path: current.transcript_delta.path, offset: current.transcript_delta.end_offset,
@@ -1733,9 +1710,6 @@ function runCli(argv, env) {
       const stat = fs.statSync(transcript);
       if (!sameTranscriptSource(transcript, stat, cursor)) {
         throw new Error('committed transcript source has changed');
-      }
-      if (current.status === 'registered' && current.workspace_before.identity !== ctx.workspace.identity) {
-        throw new Error('workspace changed since registration');
       }
       const liveIdentity = transcriptIdentity(transcript, stat);
       current.semantic = semantic;
@@ -1761,16 +1735,29 @@ function runCli(argv, env) {
       };
       writeCheckpoint(ctx, current);
       writeJson(ctx.meta, meta);
+      const saved = readJson(ctx.current);
+      const state = readJson(ctx.meta);
+      const registered = current.status === 'registered';
+      if (state.manual_semantic_anchor?.generation !== current.generation ||
+        saved.semantic_generation !== current.generation || saved.semantic_source !== 'manual' ||
+        !saved.semantic_transcript || JSON.stringify(saved.semantic) !== JSON.stringify(semantic) ||
+        (!registered && !assessRestore(saved, ctx, true).restore_eligible)) {
+        throw new Error('manual checkpoint readback failed');
+      }
+      return { thread: logicalThreadId(saved), generation: current.generation,
+        state: registered ? 'seed' : 'saved', compact_before_next_prompt: true,
+        coverage: backlog.complete ? (registered ? 'live-only' : 'available') : backlog.reason,
+        payload: renderRestoreContext(saved) };
     });
     if (result?.action === 'locked') throw new Error('checkpoint is locked by another process');
-    process.stdout.write(`${ctx.markdown}\n`);
+    process.stdout.write((refresh ? JSON.stringify(result) : ctx.markdown) + '\n');
     return;
   }
   throw new Error(`unknown command: ${command}`);
 }
 
 function main(argv = process.argv.slice(2), env = process.env) {
-  const cli = ['sessions', 'status', 'show', 'show-context', 'history', 'semantic'].includes(argv[0]);
+  const cli = ['sessions', 'status', 'show', 'show-context', 'history', 'semantic', 'refresh'].includes(argv[0]);
   try {
     // Skill shells may lack PLUGIN_DATA. Scoped hooks and the CLI must select
     // the same user-level workspace even when launched by different hosts.

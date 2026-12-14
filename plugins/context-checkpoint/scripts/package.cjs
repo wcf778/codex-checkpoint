@@ -16,6 +16,8 @@ const root = path.join(target, 'plugins', plugin.name);
 const files = [
   '.codex-plugin/plugin.json', 'package.json',
   'hooks/hooks.json', 'hooks/context-checkpoint.cmd', 'hooks/context-checkpoint.cjs',
+  'hooks/maintenance.cjs', 'hooks/settings.cjs', 'hooks/storage.cjs', 'hooks/workspace.cjs', 'hooks/transcript.cjs', 'hooks/format.cjs',
+  'hooks/recovery.cjs', 'hooks/cli.cjs', 'hooks/sidecar.cjs', 'hooks/summarizer.cjs',
   'hooks/astra.cjs', 'hooks/summary.txt', 'hooks/contract.cjs', 'hooks/journal.cjs', 'hooks/policy.cjs',
   'schemas/semantic-checkpoint.schema.json', 'schemas/event.schema.json',
   'skills/context-checkpoint/SKILL.md', 'skills/context-checkpoint/agents/openai.yaml',

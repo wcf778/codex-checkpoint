@@ -1,38 +1,18 @@
 'use strict';
+const { errorCode } = require('./storage.cjs');
+
+/** @typedef {import('./types').Summary} Summary */
+/** @typedef {import('./types').ChatRequest} ChatRequest */
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
-// Only a user-level allowlist can enable paid background work. Never read project config.
-function profile(input, env, cli = false) {
-  const file = path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'context-checkpoint.json');
-  if (!fs.existsSync(file)) return undefined;
-  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (config?.mode !== 'astra' || !Array.isArray(config.roots) || !config.roots.length
-    || !Number.isSafeInteger(config.every) || config.every < 1 || !config.roots.every(r => typeof r === 'string' && path.isAbsolute(r))) {
-    throw new Error('invalid context-checkpoint.json');
-  }
-  if (input.agent_id || !input.cwd || (!cli && (!input.session_id || !input.transcript_path))) return null;
-  const cwd = fs.realpathSync(input.cwd);
-  if (!config.roots.some(root => {
-    if (!fs.existsSync(root)) return false;
-    const rel = path.relative(fs.realpathSync(root), cwd);
-    return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
-  })) return config.fallback === 'local' ? {localOnly:true} : null;
-  const settings = { every: config.every };
-  if (config.summaryModel !== undefined) {
-    if (!['gpt-6.3-astra','gpt-6.2-sol'].includes(config.summaryModel)) throw Error('unknown summary model');
-    settings.summaryModel = config.summaryModel;
-  }
-  if (config.strategy === 'adaptive') return { ...settings, adaptive: true };
-  if (config.strategy && config.strategy !== 'fixed') throw Error('unknown checkpoint strategy');
-  return settings;
-}
+const { profile, DEFAULT_MODEL, DEFAULT_TIMEOUT } = require('./settings.cjs');
 
 // Codex 0.177 emits completed chat items. Never serialize a tool, attachment,
 // reasoning item, instruction block or replacement history into the request.
+/** @param {string} line */
 function chat(line) {
   if (!line.includes('"event_msg"')) return null;
   let record;
@@ -42,7 +22,9 @@ function chat(line) {
   if (p?.type === 'item_completed') {
     const item = p.item;
     if (!['UserMessage', 'AgentMessage'].includes(item?.type) || !Array.isArray(item.content)) return null;
-    const text = item.content.filter(x => ['Text', 'text'].includes(x?.type) && typeof x.text === 'string')
+    /** @type {{type?:string,text?:string}[]} */
+    const content = item.content;
+    const text = content.filter(x => ['Text', 'text'].includes(x?.type || '') && typeof x.text === 'string')
       .map(x => x.text).join('\n');
     return { role: item.type === 'UserMessage' ? 'user' : 'assistant', text };
   }
@@ -53,6 +35,7 @@ function chat(line) {
 }
 
 // Keep exact complete records. A single oversized JSONL line never grows the buffer.
+/** @param {string} file @param {number} start @param {number} end */
 function evidence(file, start, end, budget = 24576) {
   const fd = fs.openSync(file, 'r');
   const buf = Buffer.alloc(65536);
@@ -92,12 +75,14 @@ function evidence(file, start, end, budget = 24576) {
   return { records, dropped, bytes };
 }
 
+/** @param {ChatRequest} request @returns {Summary} */
 function summarize({delta, previous, start, ctx, env, codex, spawn, validate, changes}) {
-  const model = env.astraProfile?.summaryModel || 'gpt-6.3-astra';
+  const model = env.astraProfile?.summaryModel || DEFAULT_MODEL;
   const concise = Boolean(env.astraProfile?.summaryModel);
   const output = path.join(ctx.sessionDir, 'response-' + randomUUID() + '.json');
   const info = { model, scope: 'recent-chat', start_offset: start };
   try {
+    if (!delta.path) throw Error("missing transcript");
     const view = evidence(delta.path, start, delta.end_offset);
     Object.assign(info, { input_bytes: view.bytes, messages: view.records.length, omitted_lines: view.dropped });
     if (!changes?.length && (!view.records.length || (!previous && !view.records.some(m => m.role === 'user')))) {
@@ -119,19 +104,20 @@ function summarize({delta, previous, start, ctx, env, codex, spawn, validate, ch
       '--output-schema', path.resolve(__dirname, '../schemas/semantic-checkpoint.schema.json'),
       '--output-last-message', output, '-'];
     if (concise) args.splice(1, 0, '-c', 'model_instructions_file=' + JSON.stringify(path.join(__dirname, 'summary.txt')));
+    /** @type {NodeJS.ProcessEnv} */
     const child = { CONTEXT_CHECKPOINT_HOOK_ACTIVE: '1' };
-    for (const k of ['PATH','Path','PATHEXT','SystemRoot','WINDIR','COMSPEC','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','TMPDIR','LANG','LC_ALL','CODEX_HOME']) {
+    for (const k of /** @type {const} */ (['PATH','Path','PATHEXT','SystemRoot','WINDIR','COMSPEC','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','TMPDIR','LANG','LC_ALL','CODEX_HOME'])) {
       if (env[k] !== undefined) child[k] = env[k];
     }
     const result = spawn(codex, args, { input: prompt, cwd: ctx.sessionDir, env: child,
-      encoding: 'utf8', timeout: 90000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
+      encoding: 'utf8', timeout: env.astraProfile?.timeoutMs ?? DEFAULT_TIMEOUT, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
     if (result.error || result.status !== 0) {
-      return { ...info, status: 'failed', error: result.error?.code || 'exit-' + result.status };
+      return { ...info, status: 'failed', error: errorCode(result.error) || 'exit-' + result.status };
     }
     for (const line of (result.stdout || '').split('\n')) {
       if (!line.trim()) continue;
       const event = JSON.parse(line);
-      if (event.type === 'turn.completed') info.usage = event.usage;
+      if (event.type === 'turn.completed') Object.assign(info,{usage:event.usage});
       if (event.type === 'item.completed' && event.item?.type !== 'agent_message') {
         return { ...info, status: 'failed', error: 'unexpected-item' };
       }
@@ -139,7 +125,7 @@ function summarize({delta, previous, start, ctx, env, codex, spawn, validate, ch
     const semantic = validate(JSON.parse(fs.readFileSync(output, 'utf8')));
     return { ...info, status: 'completed', semantic };
   } catch (error) {
-    return { ...info, status: 'failed', error: error.code || 'invalid-response' };
+    return { ...info, status: 'failed', error: errorCode(error) || 'invalid-response' };
   } finally { fs.rmSync(output, { force: true }); }
 }
 

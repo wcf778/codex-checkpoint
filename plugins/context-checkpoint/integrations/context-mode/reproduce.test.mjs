@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, rmSync, readFileSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, rmSync, readFileSync, cpSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -59,10 +59,10 @@ test('index once, recover the reference and verify the original row', async t =>
   const loop=()=>{for(const h of ['PreCompact','PostCompact']) cc.handleHook(event(h),env);};
   loop();
   // Run the real CLI in a directory that has no MCP packages or adapter.
-  for(const dir of ['hooks','schemas']) mkdirSync(path.join(tmp,dir));
   const root=fileURLToPath(new URL('../..',import.meta.url));
-  for(const src of ['hooks/astra.cjs','hooks/context-checkpoint.cjs','hooks/contract.cjs','schemas/semantic-checkpoint.schema.json'])
-    copyFileSync(path.join(root,src),path.join(tmp,src));
+  for (const dir of ['hooks','schemas']) {
+    cpSync(path.join(root,dir),path.join(tmp,dir),{recursive:true});
+  }
   const result=spawnSync(process.execPath,[path.join(tmp,'hooks/context-checkpoint.cjs'),'refresh'],{
     env, encoding:'utf8', input:JSON.stringify({...cc.emptySemantic(),goal:'Inspect TASK817',current_progress:[record,note],next_actions:['Read evidence']})
   });

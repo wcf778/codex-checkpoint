@@ -57,6 +57,7 @@ outputs/run.log 的结果是 -0.00420。Windows 尚未验证。
 
 ```sh
 runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
+node "$runner" doctor
 node "$runner" sessions --storage
 node "$runner" status --thread-id "<selector>"
 node "$runner" show-context --thread-id "<selector>"
@@ -69,12 +70,17 @@ node "$runner" show-context --thread-id "<selector>"
 | `show` / `show --generation 1` | 查看当前报告或指定代次记录 |
 | `show-context` | 预览准备注入宿主的文本 |
 | `refresh --schema` / `refresh` | 查看摘要格式，从标准输入写入 JSON 并读回校验 |
+| `doctor` | 检查 Node、钩子清单、配置、Codex 路径和 SQLite 支持 |
+| `prune --thread-id ID --keep 12` | 预览可清理的旧记录，保留最近 12 代及未覆盖的原始增量 |
+| `gc` / `gc --orphan-workspace 完整ID` | 列出原目录已消失的工作区，或预览删除其中一个工作区的全部检查点 |
+
+清理默认只预览。确认磁盘已挂载且记录不再需要后，才在指定线程或工作区的命令末尾加 `--apply`。
 
 ## 自动摘要与可选组件
 
 ### 指定项目自动摘要（可选，消耗额度）
 
-在 `$CODEX_HOME/context-checkpoint.json`（默认 `~/.codex/context-checkpoint.json`）配置目标目录（适用于 `main` 的 `0.7.1+global.2`）：
+在 `$CODEX_HOME/context-checkpoint.json`（默认 `~/.codex/context-checkpoint.json`）配置目标目录（适用于 `main` 的 `0.7.2`）：
 
 ```json
 {
@@ -82,18 +88,20 @@ node "$runner" show-context --thread-id "<selector>"
   "roots": ["/absolute/path/to/project"],
   "every": 3,
   "strategy": "fixed",
-  "summaryModel": "gpt-6.3-astra",
+  "model": "gpt-6.3-astra",
+  "timeoutMs": 90000,
   "fallback": "local"
 }
 ```
 
 * 仅匹配目录及子目录下的主会话会在第 **1、4、7…** 次压缩时尝试生成摘要；手动摘要优先。
-* `summaryModel` 可选 `gpt-6.3-astra` 或 `gpt-6.2-sol`（低推理强度，使用[精简指令](plugins/context-checkpoint/hooks/summary.txt)）。
-* **v0.7.1 精简包**会忽略 `summaryModel` 和 `fallback`，且会跳过范围外目录。
+* `model`（兼容旧名 `summaryModel`）可选 `gpt-6.3-astra` 或 `gpt-6.2-sol`（低推理强度，使用[精简指令](plugins/context-checkpoint/hooks/summary.txt)）。
+* `timeoutMs` 为 1–150000 的整数，默认 90000。`adaptive` 策略和 `record`、`events` 命令需要 `node:sqlite`。
+* **v0.7.1 精简包**会忽略模型、超时和 `fallback` 设置，且会跳过范围外目录。
 
 ### 存储与隐私
 
-* 默认仅读写本地文件与 Git，不主动联网或调用模型。数据位于 `PLUGIN_DATA/workspaces/<id>/context-checkpoint` 或 `$CODEX_HOME/plugin-data/context-checkpoint/workspaces/<id>/context-checkpoint`（可用 `CONTEXT_CHECKPOINT_DATA_DIR` 指定）。
+* 默认仅读写本地文件与 Git，不主动联网或调用模型。数据位于 `PLUGIN_DATA/workspaces/<id>/context-checkpoint` 或 `$CODEX_HOME/plugin-data/context-checkpoint/workspaces/<id>`（可用 `CONTEXT_CHECKPOINT_DATA_DIR` 指定）。
 * 默认保留最近 50 代及更早未被摘要覆盖的数据；单次增量超过 64 MiB 会记录缺口（可通过 `CONTEXT_CHECKPOINT_RETENTION_GENERATIONS` 和 `CONTEXT_CHECKPOINT_MAX_DELTA_BYTES` 调整）。
 * 启用自动摘要或 [Context Mode 检索适配器](plugins/context-checkpoint/integrations/context-mode) 时，相应内容会进入模型或索引流程；恢复内容属于历史记录，执行前仍需核对当前代码与权限。
 

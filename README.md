@@ -57,6 +57,7 @@ Run commands from the target workspace to inspect state or update a handoff note
 
 ```sh
 runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
+node "$runner" doctor
 node "$runner" sessions --storage
 node "$runner" status --thread-id "<selector>"
 node "$runner" show-context --thread-id "<selector>"
@@ -69,12 +70,17 @@ node "$runner" show-context --thread-id "<selector>"
 | `show` / `show --generation 1` | Read the current report or a specific generation |
 | `show-context` | Preview text prepared for the host |
 | `refresh --schema` / `refresh` | Inspect note schema, write JSON from stdin, and read back to verify |
+| `doctor` | Check Node, hook manifest, configuration, Codex path and SQLite support |
+| `prune --thread-id ID --keep 12` | Preview older entries eligible for removal, keeping 12 generations and uncovered raw deltas |
+| `gc` / `gc --orphan-workspace FULL_ID` | List missing workspaces or preview deleting all checkpoints for one |
+
+Cleanup defaults to preview. Confirm drives are mounted and data is disposable before appending `--apply` to a targeted command.
 
 ## Automatic summaries and optional components
 
 ### Scoped automatic summaries (optional, billable)
 
-Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.codex/context-checkpoint.json`) for `main` (`0.7.1+global.2`):
+Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.codex/context-checkpoint.json`) for `main` (`0.7.2`):
 
 ```json
 {
@@ -82,18 +88,20 @@ Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.cod
   "roots": ["/absolute/path/to/project"],
   "every": 3,
   "strategy": "fixed",
-  "summaryModel": "gpt-6.3-astra",
+  "model": "gpt-6.3-astra",
+  "timeoutMs": 90000,
   "fallback": "local"
 }
 ```
 
 * Root conversations under the listed directories attempt a summary on compactions **1, 4, 7, …**; a fresh manual note takes precedence.
-* `summaryModel` accepts `gpt-6.3-astra` or `gpt-6.2-sol` (low reasoning effort with [short instructions](plugins/context-checkpoint/hooks/summary.txt)).
-* The **v0.7.1 slim package** ignores `summaryModel` and `fallback`, and skips unlisted directories.
+* `model` (alias `summaryModel`) accepts `gpt-6.3-astra` or `gpt-6.2-sol` (low reasoning effort with [short instructions](plugins/context-checkpoint/hooks/summary.txt)).
+* `timeoutMs` accepts integers from 1 to 150000 and defaults to 90000. Adaptive mode and the `record` and `events` commands require `node:sqlite`.
+* The **v0.7.1 slim package** ignores model, timeout and `fallback` settings, and skips unlisted directories.
 
 ### Storage and privacy
 
-* Default hooks only touch local files and Git, with no model calls or network requests. Data lives under `PLUGIN_DATA/workspaces/<id>/context-checkpoint` or `$CODEX_HOME/plugin-data/context-checkpoint/workspaces/<id>/context-checkpoint` (override with `CONTEXT_CHECKPOINT_DATA_DIR`).
+* Default hooks only touch local files and Git, with no model calls or network requests. Data lives under `PLUGIN_DATA/workspaces/<id>/context-checkpoint` or `$CODEX_HOME/plugin-data/context-checkpoint/workspaces/<id>` (override with `CONTEXT_CHECKPOINT_DATA_DIR`).
 * Default retention keeps the newest 50 generations and older uncovered data; deltas over 64 MiB record a gap (configurable via `CONTEXT_CHECKPOINT_RETENTION_GENERATIONS` and `CONTEXT_CHECKPOINT_MAX_DELTA_BYTES`).
 * Enabling automatic summaries or the [Context Mode adapter](plugins/context-checkpoint/integrations/context-mode) passes relevant data to configured models or search tools. Treat restored notes as historical context and verify live files and permissions before acting.
 

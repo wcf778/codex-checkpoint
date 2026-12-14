@@ -1,6 +1,6 @@
 {
   "name": "context-checkpoint",
-  "version": "0.7.1+global.2",
+  "version": "0.7.2",
   "description": "Capture deterministic Codex compaction checkpoints, with optional semantic task-state recovery.",
   "author": {
     "name": "wcf778",

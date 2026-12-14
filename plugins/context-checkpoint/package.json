@@ -1,6 +1,6 @@
 {
   "name": "context-checkpoint-codex-plugin",
-  "version": "0.7.1+global.2",
+  "version": "0.7.2",
   "private": true,
   "description": "Deterministic compaction checkpoints with optional semantic recovery.",
   "license": "MIT",

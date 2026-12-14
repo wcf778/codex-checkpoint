@@ -51,6 +51,8 @@ jobs:
           node-version: 26
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: npm ci --prefix ../.. --ignore-scripts
+      - run: node ../../node_modules/typescript/bin/tsc -p tsconfig.json
       - run: node --test ../../tests/context-checkpoint.test.cjs
 
   distribution:

@@ -50,6 +50,18 @@ The Skill is explicit-only and may not appear in the initial automatic Skill lis
 
 The repository and marketplace are named `codex-checkpoint`. The installed plugin id remains `context-checkpoint` for compatibility. For the recommended native compact prompt, merge [`plugins/context-checkpoint/examples/codex-config.toml`](plugins/context-checkpoint/examples/codex-config.toml) into the target repository's `.codex/config.toml`.
 
+## Optional GPT-6.3 Astra profile
+
+For Codex 0.177.4, create `$CODEX_HOME/context-checkpoint.json` (default directory `~/.codex`) with absolute roots approved for extra model calls. When present, this profile restricts the plugin to root chats under those directories.
+
+```json
+{"mode":"astra","roots":["/absolute/project"],"every":3}
+```
+
+Compacts 1, 4, 7… per thread use an ephemeral read-only GPT-6.3 Astra call at low effort with a 90 s timeout. Input includes the previous valid note and up to 24 KiB of recent whole chat messages. Tools, attachments, internal records and oversized lines are excluded. Sensitive chat text may still reach the model. On failure or insufficient evidence native compaction continues. Only a fresh note is injected once, as unreviewed history. A manual seed takes precedence. Save it after the first prompt (registered state) and compact before the next normal prompt.
+
+This profile retains 12 generations of references without copying raw transcripts. Existing raw files remain intact. Optional context-mode search runs separately via project MCP without its global hooks. Removing this config restores the default global mechanical behavior. Disable the plugin to stop it entirely. Legacy delta and sidecar settings below apply outside this profile.
+
 ## What it adds
 
 | | Native compaction alone | With Codex Checkpoint |
@@ -193,7 +205,7 @@ Manual commands refuse to guess when a workspace has multiple threads. Pass the 
 
 To inspect an alternate identity, set `CONTEXT_CHECKPOINT_DATA_DIR` for that command to `PLUGIN_DATA/workspaces/<identity>/context-checkpoint`, or to `CODEX_HOME/plugin-data/context-checkpoint/workspaces/<identity>` for the fallback layout.
 
-The recovery payload follows the shared field-level JSON Schema. Goal is a nonblank single line; Next actions contains one to three nonblank single-line items; other arrays may be empty. Items are capped at 80 characters and exact duplicates are removed within each field. Restore order is Goal, Constraints, Do not retry, Acceptance criteria, Next actions, Current progress, Decisions, and Open questions.
+The recovery payload follows the shared field-level JSON Schema. Goal is a nonblank single line; Next actions contains one to three nonblank single-line items; other arrays may be empty. Items are capped at 512 characters (2000 total Unicode characters across deduplicated values) and exact duplicates are removed within each field. Restore order is Goal, Constraints, Do not retry, Acceptance criteria, Next actions, Current progress, Decisions, and Open questions.
 
 `additionalContextLimit: 2500` remains the host's approximate token threshold; larger hook context is handled by Codex. `semantic_source=manual` or `sidecar` identifies origin, not review status, so both are reported as `unreviewed`.
 

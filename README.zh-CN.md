@@ -50,6 +50,18 @@ $context-checkpoint 刷新当前任务检查点
 
 仓库与 marketplace 名称是 `codex-checkpoint`。为保持兼容，安装后的插件 id 仍为 `context-checkpoint`。如需使用推荐的原生 compact 提示词，请将 [`plugins/context-checkpoint/examples/codex-config.toml`](plugins/context-checkpoint/examples/codex-config.toml) 合并到目标仓库的 `.codex/config.toml`。
 
+## GPT-6.3 Astra 项目模式（可选）
+
+在用户级 `$CODEX_HOME/context-checkpoint.json` 配置下例，默认目录为 `~/.codex`。只列出允许额外调用模型的绝对路径。使用 Codex 0.177.4 和 Node.js 18+。配置文件存在时，插件只处理所列目录及其子目录的主会话。
+
+```json
+{"mode":"astra","roots":["/absolute/project"],"every":3}
+```
+
+每个会话的第 1、4、7… 次压缩前调用一次 GPT-6.3 Astra，使用 low 推理、临时只读会话和 90 秒超时。只发送最近的完整对话文本（约 24 KiB 上限）及上次可用摘要。跳过工具、图片、内部记录及过长行，聊天中的敏感内容仍可能发给模型。调用失败或证据不足时沿用原生压缩。只在本轮有效时注入一次，摘要未经人工验证。手动刷新优先。首次提示后可在 registered 状态保存，须在下一条普通提示之前压缩。
+
+此模式按引用记录原始位置，不复制原始会话，保留最近 12 代引用记录。旧模式的原始文件保留。可选的 context-mode 检索由项目 MCP 单独提供，无需它的全局钩子。删除配置会回到全局机械记录默认行为，完全停止请禁用插件。以下原始增量和旧 sidecar 设置适用于未配置此模式的安装。
+
 ## 它增加了什么
 
 | | 仅使用原生 compact | 加上 Codex Checkpoint |
@@ -193,7 +205,7 @@ node hooks/context-checkpoint.cjs semantic --input checkpoint.json --thread-id <
 
 如需检查其他身份，可仅为该命令将 `CONTEXT_CHECKPOINT_DATA_DIR` 设为 `PLUGIN_DATA/workspaces/<identity>/context-checkpoint`；使用 fallback 布局时则设为 `CODEX_HOME/plugin-data/context-checkpoint/workspaces/<identity>`。
 
-恢复 payload 遵循共享的字段级 JSON Schema。Goal 必须是非空单行文本；Next actions 必须包含一至三条非空单行项；其他数组可以为空。每项最长 80 个字符，字段内完全相同的条目会去重。恢复顺序固定为 Goal、Constraints、Do not retry、Acceptance criteria、Next actions、Current progress、Decisions、Open questions。
+恢复 payload 遵循共享的字段级 JSON Schema。Goal 必须是非空单行文本；Next actions 必须包含一至三条非空单行项；其他数组可以为空。每项最长 512 个字符，去重后所有字段合计最多 2000 个 Unicode 字符，字段内完全相同的条目会去重。恢复顺序固定为 Goal、Constraints、Do not retry、Acceptance criteria、Next actions、Current progress、Decisions、Open questions。
 
 `additionalContextLimit: 2500` 仍是宿主的近似 Token 阈值；更大的 Hook context 由 Codex 处理。`semantic_source=manual` 或 `sidecar` 只表示来源，不表示已经审阅，因此都标记为 `unreviewed`。
 

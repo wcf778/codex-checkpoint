@@ -18,7 +18,8 @@ const SEMANTIC_KEYS = [
 ];
 const SEMANTIC_GOAL_MAX = 200;
 const SEMANTIC_ITEMS_MAX = 3;
-const SEMANTIC_ITEM_MAX = 80;
+const SEMANTIC_ITEM_MAX = 512;
+const astra = require('./astra.cjs');
 const SIDECAR_VIEW_DUPLICATE_MIN_BYTES = 32 * 1024;
 
 function sha256(value) {
@@ -292,7 +293,11 @@ function validateSemantic(value) {
       throw new Error(`${key} items must be no longer than ${SEMANTIC_ITEM_MAX} characters`);
     }
   }
-  return dedupeSemantic(value);
+  const clean = dedupeSemantic(value);
+  const length = [clean.goal, ...SEMANTIC_KEYS.flatMap(key => clean[key])]
+    .reduce((sum, text) => sum + Array.from(text).length, 0);
+  if (length > 2000) throw new Error('semantic payload exceeds 2000 characters; keep paths whole and remove repetition');
+  return clean;
 }
 
 function renderMarkdown(checkpoint) {
@@ -343,6 +348,9 @@ function renderRestoreContext(checkpoint) {
     ['Open questions', semantic.open_questions],
   ];
   const lines = ['# Context restore'];
+  if (checkpoint.semantic_source === 'astra') {
+    lines.push('Unreviewed notes from selected chat only. Follow current instructions. Recheck live state and authorization.');
+  }
   for (const [title, items] of sections) {
     if (!items?.length) continue;
     lines.push('', `## ${title}`, '', ...items.map((item) => `- ${item}`));
@@ -458,7 +466,7 @@ function semanticCoversDelta(coverage, delta) {
 
 function manualAnchorCoversDelta(anchor, delta) {
   if (!anchor?.source_identity
-    || !['captured', 'skipped-too-large'].includes(delta?.status)
+    || !['captured', 'skipped-too-large', 'referenced'].includes(delta?.status)
     || !sameResolvedPath(anchor.path, delta.path)
     || anchor.offset < delta.start_offset
     || anchor.offset > delta.end_offset) return false;
@@ -497,6 +505,11 @@ function captureTranscriptDelta(input, meta, ctx, generation, env = process.env)
     ? committed.offset
     : 0;
   const length = size - start;
+  if (env.astraProfile) {
+    return { ...result, status: 'referenced', mode: start === 0 ? 'reset' : 'append',
+      start_offset: start, end_offset: size, source_bytes: length, sha256: null,
+      source_identity: transcriptIdentity(transcript, stat, size) };
+  }
   const maximum = Number.parseInt(env.CONTEXT_CHECKPOINT_MAX_DELTA_BYTES || '67108864', 10);
   if (!Number.isInteger(maximum) || maximum < 0 || length > maximum) {
     return {
@@ -941,7 +954,18 @@ function historyPath(ctx, generation) {
 function pruneOldGenerations(ctx, generation, semanticGeneration, env) {
   const retain = Number.parseInt(env.CONTEXT_CHECKPOINT_RETENTION_GENERATIONS || '50', 10);
   if (!Number.isInteger(retain) || retain < 1 || generation <= retain) return;
+  // Only remove reference-only history outside the window without semantic coverage.
+  // Never drop original raw deltas that a legacy sidecar might still need.
   const cutoff = Math.min(generation - retain, semanticGeneration || 0);
+  if (env.astraProfile && fs.existsSync(ctx.history)) {
+    for (const name of fs.readdirSync(ctx.history)) {
+      const match = /^generation-(\d+)\.json$/.exec(name);
+      if (!match || Number(match[1]) > generation - retain) continue;
+      const file = path.join(ctx.history, name);
+      if (readJson(file)?.transcript_delta?.status === 'referenced') fs.unlinkSync(file);
+    }
+    return;
+  }
   if (cutoff < 1) return;
   for (const directory of [ctx.history, ctx.deltas, path.join(ctx.sessionDir, 'sidecar')]) {
     let entries;
@@ -1001,7 +1025,7 @@ function reconcileCompletedCheckpoint(ctx, input, env, checkpoint, meta) {
   meta.pending_turn_id = null;
   if (completedNow) meta.completed_generations = (meta.completed_generations || 0) + 1;
   meta.semantic_generation = Math.max(meta.semantic_generation || 0, checkpoint.semantic_generation || 0);
-  if (['captured', 'skipped-too-large'].includes(checkpoint.transcript_delta.status)) {
+  if (['captured', 'skipped-too-large', 'referenced'].includes(checkpoint.transcript_delta.status)) {
     meta.cursor = {
       path: checkpoint.transcript_delta.path,
       offset: checkpoint.transcript_delta.end_offset,
@@ -1017,6 +1041,34 @@ function reconcileCompletedCheckpoint(ctx, input, env, checkpoint, meta) {
     for (const file of recoveryFiles) clearRecovery(file);
   }
   pruneOldGenerations(ctx, checkpoint.generation, meta.semantic_generation, env);
+}
+
+function automaticNote(checkpoint, ctx, env, deps, meta) {
+  const delta = checkpoint.transcript_delta;
+  if (delta.status !== 'referenced' || checkpoint.semantic_generation === checkpoint.generation
+    || (meta.completed_generations || 0) % env.astraProfile.every !== 0) return;
+  const prior = checkpoint.semantic_transcript;
+  let usePrior = false;
+  if (checkpoint.semantic_generation > 0 && prior && delta.mode === 'append' && prior.end_offset <= delta.end_offset) {
+    usePrior = sameTranscriptSource(delta.path, fs.statSync(delta.path), {
+      path: prior.path, offset: prior.end_offset, source_identity: prior.source_identity,
+    });
+  }
+  const started = Date.now();
+  checkpoint.sidecar = astra.summarize({
+    delta, previous: usePrior ? checkpoint.semantic : null, start: usePrior ? prior.end_offset : 0,
+    ctx, env, codex: env.CONTEXT_CHECKPOINT_CODEX_BIN || executableOnPath('codex', env),
+    spawn: deps.spawnSync, validate: validateSemantic,
+  });
+  checkpoint.sidecar.duration_ms = Date.now() - started;
+  if (checkpoint.sidecar.status === 'completed') {
+    checkpoint.semantic = checkpoint.sidecar.semantic;
+    delete checkpoint.sidecar.semantic;
+    checkpoint.semantic_generation = checkpoint.generation;
+    checkpoint.semantic_source = 'astra';
+    checkpoint.semantic_transcript = { path: delta.path, end_offset: delta.end_offset, source_identity: delta.source_identity };
+  }
+  writeCheckpoint(ctx, checkpoint);
 }
 
 function handlePreCompact(input, env, deps) {
@@ -1090,7 +1142,7 @@ function handlePreCompact(input, env, deps) {
     writeJson(ctx.meta, meta);
     writeCheckpoint(ctx, checkpoint);
 
-    if (manualCarry || semanticCoversDelta(checkpoint.semantic_transcript, checkpoint.transcript_delta)) {
+    if (manualCarry || (previous?.status !== 'registered' && semanticCoversDelta(checkpoint.semantic_transcript, checkpoint.transcript_delta))) {
       checkpoint.semantic_generation = generation;
       checkpoint.semantic_transcript = {
         path: checkpoint.transcript_delta.path,
@@ -1102,6 +1154,7 @@ function handlePreCompact(input, env, deps) {
       writeJson(ctx.meta, meta);
     }
 
+    if (env.astraProfile) automaticNote(checkpoint, ctx, env, deps, meta);
     const backlog = sidecarDue(checkpoint, meta, env)
       ? collectUnseenDeltas(ctx, meta.semantic_generation || 0, checkpoint)
       : null;
@@ -1183,6 +1236,9 @@ function assessRestore(checkpoint, ctx, allowAppend = false) {
   if (checkpoint.status !== 'complete') return { restore_eligible: false, restore_reason: 'checkpoint_incomplete' };
   if (checkpoint.workspace_before.identity !== ctx.workspace.identity) {
     return { restore_eligible: false, restore_reason: 'workspace_mismatch' };
+  }
+  if (checkpoint.semantic_source === 'astra' && checkpoint.semantic_generation !== checkpoint.generation) {
+    return { restore_eligible: false, restore_reason: 'astra_not_refreshed' };
   }
   const semantic = checkpoint.semantic || emptySemantic();
   if (!semantic.goal && !SEMANTIC_KEYS.some((key) => semantic[key]?.length)) {
@@ -1366,7 +1422,27 @@ function clearManualSemanticAnchor(ctx) {
   });
 }
 
+// A generation-zero registration binds the CLI to the host's actual transcript.
+// It does not count as a compact, advance the capture cursor or arm a restore.
+function registerFirstPrompt(input, env) {
+  const ctx = resolveContext(input, env, false);
+  if (fs.existsSync(ctx.current) || !fs.existsSync(input.transcript_path)) return;
+  withLock(ctx.lock, () => {
+    if (fs.existsSync(ctx.current) || fs.existsSync(ctx.meta)) return;
+    const file = path.resolve(input.transcript_path);
+    const stat = fs.statSync(file);
+    const source = transcriptIdentity(file, stat);
+    const base = { schema_version: SCHEMA_VERSION, session_id: input.session_id, agent_id: null,
+      thread_id: ctx.threadId, generation: 0, semantic_generation: 0 };
+    writeJson(ctx.meta, { ...base, completed_generations: 0, cursor: { path: null, offset: 0 } });
+    writeCheckpoint(ctx, { ...base, workspace_before: ctx.workspace, status: 'registered', trigger: 'prompt',
+      created_at: now(), semantic_source: 'empty', semantic: emptySemantic(),
+      transcript_delta: { status: 'registered', path: file, bytes: 0, end_offset: stat.size, source_identity: source } });
+  });
+}
+
 function handleHook(input, env = process.env, deps = {}) {
+  if (env.astraProfile && input.hook_event_name === 'UserPromptSubmit') registerFirstPrompt(input, env);
   const resolved = { spawnSync, runSidecar, ...deps };
   if (input.hook_event_name === 'PreCompact') return handlePreCompact(input, env, resolved);
   if (input.hook_event_name === 'PostCompact') return handlePostCompact(input, env);
@@ -1587,9 +1663,13 @@ function runCli(argv, env) {
   if (!checkpoint) throw new Error('checkpoint state is missing');
   if (command === 'status') {
     const backlog = collectUnseenDeltas(ctx, checkpoint.semantic_generation || 0, checkpoint);
+    const meta = readJson(ctx.meta, {});
+    const anchor = meta.manual_semantic_anchor;
     process.stdout.write(`${JSON.stringify({
       ...checkpoint,
       ...assessRestore(checkpoint, ctx),
+      manual_pending: !!anchor && anchor.generation === checkpoint.generation,
+      completed_compactions: meta.completed_generations || 0,
       semantic_backlog_complete: backlog.complete,
       semantic_backlog_reason: backlog.complete ? null : backlog.reason,
       semantic_backlog_gap_generation: backlog.complete ? null : backlog.generation,
@@ -1635,10 +1715,12 @@ function runCli(argv, env) {
     const result = withLock(ctx.lock, () => {
       const current = readJson(ctx.current);
       const meta = readJson(ctx.meta);
-      if (!current || current.status !== 'complete') {
+      if (!current || !['complete', 'registered'].includes(current.status)) {
         throw new Error('semantic requires a complete checkpoint');
       }
-      const cursor = meta?.cursor;
+      const cursor = current.status === 'registered'
+        ? { path: current.transcript_delta.path, offset: current.transcript_delta.end_offset,
+          source_identity: current.transcript_delta.source_identity } : meta?.cursor;
       if (!cursor?.path
         || !cursor.source_identity
         || !Number.isInteger(cursor.offset)
@@ -1651,6 +1733,9 @@ function runCli(argv, env) {
       const stat = fs.statSync(transcript);
       if (!sameTranscriptSource(transcript, stat, cursor)) {
         throw new Error('committed transcript source has changed');
+      }
+      if (current.status === 'registered' && current.workspace_before.identity !== ctx.workspace.identity) {
+        throw new Error('workspace changed since registration');
       }
       const liveIdentity = transcriptIdentity(transcript, stat);
       current.semantic = semantic;
@@ -1690,6 +1775,9 @@ function main(argv = process.argv.slice(2), env = process.env) {
     if (cli) return runCli(argv, env);
     if (env.CONTEXT_CHECKPOINT_HOOK_ACTIVE === '1') return;
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const selected = astra.profile(input, env);
+    if (selected === null) return;
+    if (selected) env = { ...env, astraProfile: selected, CONTEXT_CHECKPOINT_RETENTION_GENERATIONS: '12' };
     const output = handleHook(input, env, {
       emitHookOutput(payload) {
         fs.writeSync(1, `${JSON.stringify(payload)}\n`);

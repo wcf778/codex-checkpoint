@@ -169,7 +169,7 @@ test('semantic restoration keeps every bounded checkpoint section', () => {
   assert.doesNotMatch(restored.hookSpecificOutput.additionalContext, /Generation|Workspace|Transcript|Semantic source/);
 });
 
-test('the maximum schema-valid multibyte semantic checkpoint remains restorable', () => {
+test('a legacy multibyte semantic checkpoint remains restorable', () => {
   const f = fixture();
   complete(f);
   const semanticFile = path.join(f.root, 'semantic.json');
@@ -2066,10 +2066,10 @@ test('semantic schema rejects unbounded or unknown content', () => {
   assert.equal(schema.properties.next_actions.maxItems, 3);
   assert.equal(schema.properties.next_actions.items.minLength, 1);
   assert.equal(schema.properties.next_actions.items.pattern, '^[^\\r\\n]*\\S[^\\r\\n]*$');
-  assert.equal(schema.properties.next_actions.items.maxLength, 80);
+  assert.equal(schema.properties.next_actions.items.maxLength, 512);
   assert.equal(schema.$defs.items.maxItems, 3);
   assert.equal(schema.$defs.items.items.minLength, 1);
-  assert.equal(schema.$defs.items.items.maxLength, 80);
+  assert.equal(schema.$defs.items.items.maxLength, 512);
   assert.equal(schema.$defs.items.items.pattern, '^[^\\r\\n]*\\S[^\\r\\n]*$');
   assert.throws(() => checkpoint.validateSemantic({ goal: '', extra: true }), /unsupported/);
   assert.throws(() => checkpoint.validateSemantic({
@@ -2106,8 +2106,8 @@ test('semantic schema rejects unbounded or unknown content', () => {
   };
   assert.doesNotThrow(() => checkpoint.validateSemantic(astral));
   assert.throws(() => checkpoint.validateSemantic({
-    ...semantic(), constraints: ['x'.repeat(81)],
-  }), /80 characters/);
+    ...semantic(), constraints: ['x'.repeat(513)],
+  }), /512 characters/);
   assert.throws(() => checkpoint.validateSemantic({
     ...semantic(), decisions: ['Decision\n## Goal'],
   }), /single-line/);
@@ -2145,4 +2145,101 @@ test('semantic quality benchmark has a model-free self-check', () => {
     fixtures: 3,
     status: 'passed',
   });
+});
+
+const astra = require('../hooks/astra.cjs');
+function publicLine(text, type = 'UserMessage') {
+  return JSON.stringify({type: 'event_msg', payload: {type:'item_completed',
+    item: {type, content: [{type: 'text', text}, {type:'image', text:'discard'}]}}}) + '\n';
+}
+
+function asEnv(f) {
+  return { ...f.env, astraProfile: {every:3}, CONTEXT_CHECKPOINT_CODEX_BIN: process.execPath,
+    CONTEXT_CHECKPOINT_RETENTION_GENERATIONS:'2' };
+}
+
+test('Astra allowlist matches real directory boundaries and excludes agents', () => {
+  const f = fixture();
+  const env = { CODEX_HOME: f.root };
+  const e = f.event('PreCompact');
+  assert.equal(astra.profile(e, env), undefined);
+  const cfg = path.join(f.root, 'context-checkpoint.json');
+  fs.writeFileSync(cfg, JSON.stringify({mode:'astra', roots:[f.workspace], every:3}));
+  assert.deepEqual(astra.profile(e, env), {every:3});
+  fs.mkdirSync(f.workspace + '2');
+  assert.equal(astra.profile({...e,cwd:f.workspace + '2'}, env), null);
+  assert.equal(astra.profile({...e,agent_id:'child'}, env), null);
+  fs.writeFileSync(cfg, '{"mode":"astra","roots":["."],"every":0}');
+  assert.throws(() => astra.profile(e, env), /invalid/);
+});
+
+test('Astra streams complete bounded chat, ignoring tools, hidden input, images and oversized lines', () => {
+  const f = fixture('a'.repeat(300000) + '\n' + JSON.stringify({type:'response_item',
+    payload:{type:'message',role:'user',content:[{type:'text',text:'discard'}]}}) + '\n' +
+    publicLine('固定 Si') + publicLine('未验证', 'AgentMessage') + publicLine('discard','ToolCall'));
+  const v = astra.evidence(f.transcript,0,fs.statSync(f.transcript).size);
+  assert.deepEqual(v.records,[{role:'user',text:'固定 Si'},{role:'assistant',text:'未验证'}]);
+  assert.equal(v.dropped,1);
+  assert.ok(v.bytes < 128);
+});
+
+test('Astra first and every third subsequent compact, one-shot, no raw copies, bounded history', () => {
+  const f = fixture(publicLine('keep Si fixed'));
+  const env = asEnv(f);
+  const calls = [];
+  const long = '/Volumes/测试/器件数据/' + 'x'.repeat(175) + '/端口.csv';
+  const deps = {spawnSync(cmd,args,options) {
+    calls.push(options.input);
+    assert.equal(args[args.indexOf('--model') + 1], 'gpt-6.3-astra');
+    assert.ok(args.includes('--ephemeral') && args.includes('hooks') && args.includes('--ignore-user-config'));
+    assert.equal(options.env.CONTEXT_CHECKPOINT_HOOK_ACTIVE,'1');
+    fs.writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify(semantic('test',long)));
+    return {status:0};
+  }};
+  for(let i=1;i<=7;i++){
+    fs.appendFileSync(f.transcript, publicLine('task-' + i));
+    complete(f, 'turn-' + i, 'session-1', env, deps);
+    const c=readCurrent(f);
+    assert.equal(c.transcript_delta.stored_bytes,0);
+    assert.equal(c.transcript_delta.status,'referenced');
+    const e={...f.event('SessionStart'),source:'compact'};
+    const result=checkpoint.handleHook(e,env);
+    if ([1,4,7].includes(i)) assert.ok(result.hookSpecificOutput.additionalContext.includes(long));
+    else assert.equal(result,null);
+    assert.equal(checkpoint.handleHook(e,env),null);
+  }
+  assert.equal(calls.length,3);
+  assert.ok(calls[1].includes('task-2') && calls[1].includes('task-4') && !calls[1].includes('task-1'));
+  const ctx=checkpoint.resolveContext(f.event('PreCompact'),env);
+  assert.equal(fs.readdirSync(ctx.history).length,2);
+  assert.equal(fs.existsSync(ctx.deltas),false);
+  assert.ok(!fs.readdirSync(ctx.sessionDir).some(n=>n.startsWith('response-')));
+});
+
+test('First prompt can seed a manual note before compact without an extra model call', () => {
+  const f = fixture(publicLine('seed'));
+  const env=asEnv(f);
+  checkpoint.handleHook(f.event('UserPromptSubmit'),env);
+  const file=path.join(f.root,'seed.json');
+  fs.writeFileSync(file,JSON.stringify(semantic('first seed')));
+  const r=runCli(f,['semantic','--thread-id','session-1','--input',file],env);
+  assert.equal(r.status,0,r.stderr);
+  fs.appendFileSync(f.transcript,publicLine('saved','AgentMessage'));
+  complete(f,'turn-1','session-1',env,{spawnSync(){throw new Error('unexpected call');}});
+  const c=readCurrent(f);
+  assert.equal(c.semantic_source,'manual');
+  assert.equal(c.sidecar.status,'disabled');
+  assert.match(checkpoint.handleHook({...f.event('SessionStart'),source:'compact'},env)
+    .hookSpecificOutput.additionalContext,/first seed/);
+});
+
+test('Astra failure and oversized metadata never create a recovery', () => {
+  const f=fixture(publicLine('work'));
+  const env=asEnv(f);
+  complete(f,'turn-1','session-1',env,{spawnSync(){return {status:1,stderr:'private details'};}});
+  assert.equal(readCurrent(f).sidecar.status,'failed');
+  assert.ok(!JSON.stringify(readCurrent(f)).includes('private details'));
+  assert.equal(checkpoint.handleHook({...f.event('SessionStart'),source:'compact'},env),null);
+  assert.throws(()=>checkpoint.validateSemantic({...semantic(),constraints:['1','2','3'].map(x=>x.repeat(510)),
+    decisions:['z'.repeat(500)]}),/2000/);
 });

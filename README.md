@@ -1,14 +1,16 @@
 # context-checkpoint
 
-English · [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md)
 
 ![Codex Checkpoint](assets/readme/banner.png)
 
-Save a local checkpoint before Codex compacts a conversation. After compaction, Codex gets your saved goal, constraints and next step once, in the same thread.
+Save a local checkpoint before Codex compacts a conversation. After compaction, restore your saved goal, constraints, and next step once in the same thread.
+
+By default, the plugin records transcript deltas locally without extra model calls. Automatic summaries are optional and may use model quota.
 
 ## Install
 
-Requires Codex with plugins and command hooks, Git and Node.js 18+.
+Requires Codex with plugins and command hooks, Git, and Node.js 18+.
 
 ```sh
 codex plugin marketplace add wcf778/codex-checkpoint
@@ -18,30 +20,61 @@ codex plugin list --marketplace context-checkpoint
 
 Look for `installed, enabled`. Restart Codex, review and trust the [four hooks](plugins/context-checkpoint/hooks/hooks.json), then start a new thread.
 
-For a local install, replace the repository name in the first command with the absolute path to a checkout or the extracted [v0.7.1 slim package](https://github.com/wcf778/codex-checkpoint/releases/tag/v0.7.1). Choose one source and keep the local directory in place.
+For a local setup, replace the repository name in the first command with a local checkout path, or download [context-checkpoint-0.7.1.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip) (with [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/SHA256SUMS)) and extract it. Keep the local directory in place.
+
+Update and uninstall:
+* **Update (GitHub)**: Run `codex plugin marketplace upgrade context-checkpoint`, reinstall with `codex plugin add context-checkpoint@context-checkpoint`, and re-verify hook trust.
+* **Uninstall**: Run `codex plugin remove context-checkpoint@context-checkpoint` and `codex plugin marketplace remove context-checkpoint`. Removing the plugin does not delete saved checkpoint data.
 
 ## First checkpoint
 
-By default, the plugin records transcript changes locally without an extra model call. To restore a task summary, follow these steps in one thread.
+Follow these steps in **one thread**:
 
-1. Send a message, then run `/compact` once to create the first checkpoint.
-2. Save a note with [`$context-checkpoint`](plugins/context-checkpoint/skills/context-checkpoint/SKILL.md).
+1. Send a normal message, then run `/compact` once to create the first checkpoint.
+2. Save a handoff note with [`$context-checkpoint`](plugins/context-checkpoint/skills/context-checkpoint/SKILL.md):
 
-   ```text
-   $context-checkpoint Save my progress. Keep the public API unchanged.
-   The result in outputs/run.log is -0.00420. Windows is unverified.
-   The next step is npm test. Save this note without running tests.
-   ```
+```text
+$context-checkpoint Save my progress. Keep the public API unchanged.
+The result in outputs/run.log is -0.00420. Windows is unverified.
+The next step is npm test. Save this note without running tests.
+```
 
-3. Once saved, **run `/compact` before sending another message**. Ask Codex to repeat the path, value, unverified platform and next step.
+3. Once saved, **run `/compact` before sending another message**. A new normal message invalidates the pending manual note.
+4. Ask Codex to repeat the path, signed value, unverified platform, and next step (without running them) and check the result.
 
-![Save a checkpoint, verify its source and restore once](assets/readme/restore.png)
+## How it works
 
-`PreCompact` records changes and `PostCompact` commits the checkpoint. `SessionStart(compact)` checks the source and delivers the note. `UserPromptSubmit` handles missed delivery. Restarting Codex or opening another thread does not automatically restore an old note.
+![Save a checkpoint, verify its source, and restore once](assets/readme/restore.png)
 
-## Automatic summaries (optional)
+* `PreCompact` captures unseen transcript bytes (or records a reference in scoped mode) and resets the cursor if the transcript source changes.
+* `PostCompact` commits the generation after native compaction; a matching root `SessionStart` can finish an interrupted commit.
+* `SessionStart(compact)` checks workspace and thread match before delivering a pending note once; `UserPromptSubmit` provides fallback and handles eligible subtask restores in default mode.
+* Successful local delivery marks the note consumed so it does not repeat on later turns. Restarting Codex or switching threads does not automatically carry over an old manual note.
 
-Add an approved absolute project path to `$CODEX_HOME/context-checkpoint.json` (normally `~/.codex/context-checkpoint.json`). This example targets `0.7.1+global.2` on `main`.
+## CLI commands
+
+Run commands from the target workspace to inspect state or update a handoff note:
+
+```sh
+runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
+node "$runner" sessions --storage
+node "$runner" status --thread-id "<selector>"
+node "$runner" show-context --thread-id "<selector>"
+```
+
+| Command | Purpose |
+|---|---|
+| `sessions --storage` / `--discover` | Inspect local storage size or find thread identities for a workspace |
+| `status` / `history` | Check cursor state, gaps, restore eligibility, and retained generations |
+| `show` / `show --generation 1` | Read the current report or a specific generation |
+| `show-context` | Preview text prepared for the host |
+| `refresh --schema` / `refresh` | Inspect note schema, write JSON from stdin, and read back to verify |
+
+## Automatic summaries and optional components
+
+### Scoped automatic summaries (optional, billable)
+
+Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.codex/context-checkpoint.json`) for `main` (`0.7.1+global.2`):
 
 ```json
 {
@@ -54,11 +87,17 @@ Add an approved absolute project path to `$CODEX_HOME/context-checkpoint.json` (
 }
 ```
 
-- Main threads under the listed roots attempt a summary on compactions **1, 4, 7, …**. A fresh manual note takes priority.
-- Set `summaryModel` to `gpt-6.3-astra` or `gpt-6.2-sol`. Both use low reasoning effort and [short instructions](plugins/context-checkpoint/hooks/summary.txt). These calls send recent chat and any eligible prior note to the model and count toward usage.
-- `fallback: "local"` saves local references elsewhere. **The v0.7.1 slim package ignores `summaryModel` and `fallback`** and skips unlisted directories with this profile enabled.
+* Root conversations under the listed directories attempt a summary on compactions **1, 4, 7, …**; a fresh manual note takes precedence.
+* `summaryModel` accepts `gpt-6.3-astra` or `gpt-6.2-sol` (low reasoning effort with [short instructions](plugins/context-checkpoint/hooks/summary.txt)).
+* The **v0.7.1 slim package** ignores `summaryModel` and `fallback`, and skips unlisted directories.
 
-## Footprint and overhead
+### Storage and privacy
+
+* Default hooks only touch local files and Git, with no model calls or network requests. Data lives under `PLUGIN_DATA/workspaces/<id>/context-checkpoint` or `$CODEX_HOME/plugin-data/context-checkpoint/workspaces/<id>/context-checkpoint` (override with `CONTEXT_CHECKPOINT_DATA_DIR`).
+* Default retention keeps the newest 50 generations and older uncovered data; deltas over 64 MiB record a gap (configurable via `CONTEXT_CHECKPOINT_RETENTION_GENERATIONS` and `CONTEXT_CHECKPOINT_MAX_DELTA_BYTES`).
+* Enabling automatic summaries or the [Context Mode adapter](plugins/context-checkpoint/integrations/context-mode) passes relevant data to configured models or search tools. Treat restored notes as historical context and verify live files and permissions before acting.
+
+## Footprint and benchmarks
 
 | Setup | Extra disk | Median prompt hook |
 |---|---:|---:|
@@ -67,11 +106,11 @@ Add an approved absolute project path to `$CODEX_HOME/context-checkpoint.json` (
 | Context Mode 2.2.20 | 6.89 MiB | 97.9 ms |
 | Slim with search adapter dependencies | 33.51 MiB | 117.8 ms |
 
-Measured installed plugin files on macOS and timed each hook 11 times, including Node startup and excluding model responses and MCP startup. [Samples](bench/footprint-0.7.1.json) · [Script](scripts/footprint.py)
+Measured installed plugin files on macOS with 11 runs per hook, including Node startup and excluding model responses and MCP startup. [Samples](bench/footprint-0.7.1.json) · [Script](scripts/footprint.py)
 
 ![Synthetic tests reduced transcript bytes by 79.27%, summary input bytes by 54.67% and repeat log reads by 50%](assets/readme/bytes.png)
 
-Each row compares bytes processed against its own baseline. These percentages do not measure token savings across a task.
+Each row compares bytes processed against its own baseline and does not measure end-to-end task token savings. See [`bench/benchmark.cjs`](plugins/context-checkpoint/bench/benchmark.cjs).
 
 ## Repository layout
 
@@ -84,6 +123,7 @@ plugins/context-checkpoint/
 ├── skills/context-checkpoint/    Manual summaries
 ├── integrations/context-mode/    Optional log search adapter
 └── bench/                        Byte and summary quality tests
+scripts/footprint.py              Footprint and timing script
 ```
 
-[MIT license](LICENSE) · [Report a security issue](SECURITY.md)
+[MIT license](LICENSE) · [Report a security issue](SECURITY.md) · [Open an issue](https://github.com/wcf778/codex-checkpoint/issues/new)

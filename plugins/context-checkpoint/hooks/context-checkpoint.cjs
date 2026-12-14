@@ -1772,12 +1772,17 @@ function runCli(argv, env) {
 function main(argv = process.argv.slice(2), env = process.env) {
   const cli = ['sessions', 'status', 'show', 'show-context', 'history', 'semantic'].includes(argv[0]);
   try {
-    if (cli) return runCli(argv, env);
+    // Skill shells may lack PLUGIN_DATA. Scoped hooks and the CLI must select
+    // the same user-level workspace even when launched by different hosts.
+    if (cli) {
+      const scoped = astra.profile({cwd: process.cwd()}, env, true);
+      return runCli(argv, scoped ? { ...env, PLUGIN_DATA: undefined } : env);
+    }
     if (env.CONTEXT_CHECKPOINT_HOOK_ACTIVE === '1') return;
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     const selected = astra.profile(input, env);
     if (selected === null) return;
-    if (selected) env = { ...env, astraProfile: selected, CONTEXT_CHECKPOINT_RETENTION_GENERATIONS: '12' };
+    if (selected) env = { ...env, PLUGIN_DATA: undefined, astraProfile: selected, CONTEXT_CHECKPOINT_RETENTION_GENERATIONS: '12' };
     const output = handleHook(input, env, {
       emitHookOutput(payload) {
         fs.writeSync(1, `${JSON.stringify(payload)}\n`);

@@ -60,7 +60,7 @@ For Codex 0.177.4, create `$CODEX_HOME/context-checkpoint.json` (default directo
 
 Compacts 1, 4, 7… per thread use an ephemeral read-only GPT-6.3 Astra call at low effort with a 90 s timeout. Input includes the previous valid note and up to 24 KiB of recent whole chat messages. Tools, attachments, internal records and oversized lines are excluded. Sensitive chat text may still reach the model. On failure or insufficient evidence native compaction continues. Only a fresh note is injected once, as unreviewed history. A manual seed takes precedence. Save it after the first prompt (registered state) and compact before the next normal prompt.
 
-This profile retains 12 generations of references without copying raw transcripts. Existing raw files remain intact. Optional context-mode search runs separately via project MCP without its global hooks. Removing this config restores the default global mechanical behavior. Disable the plugin to stop it entirely. Legacy delta and sidecar settings below apply outside this profile.
+This profile uses `$CODEX_HOME/plugin-data/context-checkpoint/workspaces` and retains 12 generations of references without copying raw transcripts. Existing raw files remain intact. Optional context-mode search runs separately via project MCP without its global hooks. Removing this config restores the default global mechanical behavior. Disable the plugin to stop it entirely. Legacy delta and sidecar settings below apply outside this profile.
 
 ## What it adds
 

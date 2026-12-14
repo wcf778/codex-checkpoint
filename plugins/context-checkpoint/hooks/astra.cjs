@@ -6,7 +6,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 // Only a user-level allowlist can enable paid background work. Never read project config.
-function profile(input, env) {
+function profile(input, env, cli = false) {
   const file = path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'context-checkpoint.json');
   if (!fs.existsSync(file)) return undefined;
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -14,7 +14,7 @@ function profile(input, env) {
     || !Number.isSafeInteger(config.every) || config.every < 1 || !config.roots.every(r => typeof r === 'string' && path.isAbsolute(r))) {
     throw new Error('invalid context-checkpoint.json');
   }
-  if (input.agent_id || !input.cwd || !input.session_id || !input.transcript_path) return null;
+  if (input.agent_id || !input.cwd || (!cli && (!input.session_id || !input.transcript_path))) return null;
   const cwd = fs.realpathSync(input.cwd);
   if (!config.roots.some(root => {
     if (!fs.existsSync(root)) return false;

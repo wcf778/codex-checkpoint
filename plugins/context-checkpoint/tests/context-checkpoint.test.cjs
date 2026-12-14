@@ -41,6 +41,8 @@ function fixture(content = '{"turn":1}\n') {
   const env = {
     ...process.env,
     CONTEXT_CHECKPOINT_DATA_DIR: data,
+    CODEX_HOME: root,
+    CONTEXT_CHECKPOINT_CODEX_BIN: path.join(root, 'no-real-model-in-unit-tests'),
     CONTEXT_CHECKPOINT_SIDECAR_EVERY: '0',
   };
   function event(name, turn = 'turn-1', session = 'session-1', cwd = workspace) {
@@ -717,7 +719,7 @@ test('subtask lifecycle stays isolated when later hook payloads omit agent_id', 
     CONTEXT_CHECKPOINT_SIDECAR_EVERY: '1',
     CONTEXT_CHECKPOINT_SIDECAR_MIN_BYTES: '1',
   };
-  complete(f, 'parent-turn', 'session-1', env);
+  complete(f, 'parent-turn', 'session-1', f.env);
   const childTranscript = path.join(f.root, 'child-transcript.jsonl');
   fs.writeFileSync(childTranscript, '{"child":true}\n');
   const child = {
@@ -1049,7 +1051,7 @@ test('semantic CLI reports lock contention instead of false success', () => {
 
 test('plugin hooks put raw deltas in PLUGIN_DATA without writing into the workspace', () => {
   const f = fixture();
-  const pluginEnv = { ...process.env, PLUGIN_DATA: f.pluginData };
+  const pluginEnv = { ...process.env, CODEX_HOME: f.root, PLUGIN_DATA: f.pluginData };
   complete(f, 'turn-1', 'session-1', pluginEnv);
   const current = readCurrent(f, 'session-1', pluginEnv);
   assert.ok(current.transcript_delta.delta_path.startsWith(f.pluginData + path.sep));
@@ -1070,7 +1072,7 @@ test('sessions --discover reports an alternate identity for the same exact works
   const gitBoundary = path.join(workspace, '.git');
   fs.writeFileSync(gitBoundary, 'gitdir: missing');
   fs.writeFileSync(transcript, '{"turn":1}\n');
-  const env = { ...process.env, PLUGIN_DATA: pluginData };
+  const env = { ...process.env, CODEX_HOME: root, PLUGIN_DATA: pluginData };
   const event = (name) => ({
     session_id: 'session-1',
     turn_id: 'turn-1',
@@ -2244,4 +2246,22 @@ test('Astra failure and oversized metadata never create a recovery', () => {
   assert.equal(checkpoint.handleHook({...f.event('SessionStart'),source:'compact'},env),null);
   assert.throws(()=>checkpoint.validateSemantic({...semantic(),constraints:['1','2','3'].map(x=>x.repeat(510)),
     decisions:['z'.repeat(500)]}),/2000/);
+});
+
+test('Scoped command and CLI share one root and ignore an unrelated workspace', () => {
+  const f = fixture(publicLine('first'));
+  const env = { ...f.env, PLUGIN_DATA: f.pluginData };
+  delete env.CONTEXT_CHECKPOINT_DATA_DIR;
+  fs.writeFileSync(path.join(f.root, 'context-checkpoint.json'),
+    JSON.stringify({ mode: 'astra', roots: [f.workspace], every: 3 }));
+  const call = (cwd) => spawnSync(process.execPath, [runner], { cwd, env, encoding: 'utf8',
+    input: JSON.stringify(f.event('UserPromptSubmit','first','session-1',cwd)) });
+  assert.equal(call(f.root).stderr, '');
+  assert.equal(fs.existsSync(path.join(f.root,'plugin-data','context-checkpoint')),false);
+  assert.equal(call(f.workspace).stderr, '');
+  delete env.PLUGIN_DATA;
+  const visible = runCli(f, ['sessions'], env);
+  assert.equal(visible.status,0,visible.stderr);
+  assert.equal(JSON.parse(visible.stdout)[0].status,'registered');
+  assert.equal(fs.existsSync(path.join(f.pluginData,'workspaces')),false);
 });

@@ -1119,7 +1119,7 @@ function handlePreCompact(input, env, deps) {
       writeJson(ctx.meta, meta);
     }
 
-    if (env.astraProfile) {
+    if (env.astraProfile && !env.astraProfile.localOnly) {
       try { automaticNote(checkpoint, ctx, env, deps, meta); }
       catch (error) {
         checkpoint.sidecar = {status:'failed',error:error.code || 'local-policy'};

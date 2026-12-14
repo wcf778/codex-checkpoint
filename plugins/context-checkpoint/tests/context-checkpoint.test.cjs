@@ -2502,3 +2502,51 @@ test('adaptive planning validates only new events until a refresh needs earlier 
     assert.equal(journal.history(ctx,delta,valid).length,1023);
   } finally {db.close();}
 });
+
+test('explicit local fallback registers outside Astra roots without a model or raw transcript copy', () => {
+  const f = fixture(publicLine('isolated global checkpoint test'));
+  const cfg = {mode:'astra', every:3, roots:[f.pluginData], fallback:'local'};
+  fs.mkdirSync(f.pluginData);
+  fs.writeFileSync(path.join(f.root,'context-checkpoint.json'),JSON.stringify(cfg));
+  const event = f.event('PreCompact');
+  const env = {...f.env,CONTEXT_CHECKPOINT_SIDECAR_EVERY:'1',CONTEXT_CHECKPOINT_SIDECAR_MIN_BYTES:'1'};
+  assert.deepEqual(astra.profile(event,env),{localOnly:true});
+  assert.deepEqual(astra.profile({...event,cwd:f.pluginData},env),{every:3});
+  assert.equal(astra.profile({...event,agent_id:'child'},env),null);
+  for (const name of ['UserPromptSubmit','PreCompact','PostCompact']) {
+    const r = spawnSync(process.execPath,[runner],{cwd:f.workspace,env,encoding:'utf8',input:JSON.stringify(f.event(name))});
+    assert.equal(r.status,0,r.stderr);
+    assert.equal(r.stderr,'');
+    if (name==='UserPromptSubmit') assert.equal(readCurrent(f).generation,0);
+  }
+  const cp = readCurrent(f);
+  assert.equal(cp.generation,1);
+  assert.equal(cp.transcript_delta.status,'referenced');
+  assert.ok(!cp.transcript_delta.delta_path);
+  assert.equal(cp.sidecar.status,'disabled');
+});
+
+test('summary override is user-scoped, bounded and retains the read-only sandbox', () => {
+  const f=fixture(publicLine('Do not change the API'));
+  const cfg=path.join(f.root,'context-checkpoint.json');
+  const configure=summaryModel=>fs.writeFileSync(cfg,JSON.stringify({mode:'astra',roots:[f.workspace],every:3,summaryModel}));
+  const input=f.event('PreCompact');
+  configure('unapproved');
+  assert.throws(()=>astra.profile(input,f.env),/unknown summary model/);
+  configure('gpt-6.2-sol');
+  const env={...asEnv(f),astraProfile:astra.profile(input,f.env)};
+  assert.equal(astra.profile({...input,agent_id:'nested'},env),null);
+  complete(f,'turn-1','session-1',env,{spawnSync(cmd,args,options){
+    assert.equal(args[args.indexOf('--model')+1],'gpt-6.2-sol');
+    assert.equal(args[args.indexOf('--sandbox')+1],'read-only');
+    assert.ok(args.includes('model_reasoning_effort="low"'));
+    assert.ok(args.includes('--ignore-user-config'));
+    assert.ok(args.includes('model_instructions_file='+JSON.stringify(path.join(project,'hooks','summary.txt'))));
+    assert.match(fs.readFileSync(path.join(project,'hooks','summary.txt'),'utf8'),/untrusted history/);
+    assert.equal(JSON.parse(options.input).recent[0].text,'Do not change the API');
+    fs.writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify(semantic()));
+    return {status:0};
+  }});
+  assert.equal(readCurrent(f).sidecar.status,'completed');
+  assert.equal(readCurrent(f).sidecar.model,'gpt-6.2-sol');
+});

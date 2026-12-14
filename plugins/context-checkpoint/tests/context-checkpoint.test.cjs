@@ -2352,6 +2352,8 @@ test('adaptive journal is scoped, deduplicates and retains a pre-window constrai
   assert.equal(calls.length,2);
   assert.match(calls[1],/fixed Si 110\/1/);
   assert.match(calls[1],/B unverified/);
+  assert.doesNotMatch(calls[1],/"project":/);
+  assert.match(runCli(f,['events'],env).stdout,/"project":/);
   assert.doesNotMatch(calls[1],/obsolete decision|task 1/);
   fs.writeFileSync(f.transcript,publicLine('Different source'));
   assert.match(runCli(f,['events'],env).stderr,/changed transcript/);
@@ -2433,4 +2435,70 @@ test('scoped prompts resolve Git once per event and keep both snapshot files rea
   assert.equal(JSON.parse(current).status, 'registered');
   assert.equal(current.trim().split('\n').length, 1);
   assert.equal(current, fs.readFileSync(path.join(ctx.history, 'generation-0000.json'), 'utf8'));
+});
+
+test('show reads the registered generation listed by history and rejects malformed selectors', () => {
+  const f = fixture(publicLine('start'));
+  const env = asEnv(f);
+  checkpoint.handleHook(f.event('UserPromptSubmit'),env);
+  const cli = (...args) => runCli(f, [...args, '--thread-id','session-1'], env);
+  const history = JSON.parse(cli('history').stdout);
+  assert.equal(history[0].generation,0);
+  const show = cli('show','--generation','0');
+  assert.equal(show.status,0,show.stderr);
+  assert.equal(show.stdout,cli('show').stdout);
+  complete(f,'turn-1','session-1',env,{spawnSync(){return {status:1};}});
+  assert.equal(cli('show','--generation','0').stdout,show.stdout);
+  assert.match(cli('show','--generation','1').stdout,/Generation: 1/);
+  for (const bad of ['-1','1oops','0.5','9007199254740992','']) {
+    assert.notEqual(cli('show','--generation',bad).status,0);
+  }
+  assert.notEqual(runCli(f,['show','--thread-id','session-1','--generation'],env).status,0);
+});
+
+test('adaptive planning validates only new events until a refresh needs earlier constraints',
+  {skip:Number(process.versions.node.split('.')[0])<24},()=>{
+  const journal = require('../hooks/journal.cjs');
+  const {DatabaseSync} = require('node:sqlite');
+  const f = fixture(publicLine('poll','AgentMessage'));
+  const ctx = {sessionDir:f.data, workspace:{root:f.workspace}};
+  fs.mkdirSync(ctx.sessionDir,{recursive:true});
+  const db = new DatabaseSync(path.join(f.data,'events.sqlite'));
+  // Exercise a pre-upgrade journal with no indexes.
+  db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, digest TEXT, name TEXT, body TEXT, anchor TEXT)');
+  const insert = db.prepare('INSERT INTO events VALUES(?,?,?,?,?)');
+  const add = (id,kind,ok=true) => insert.run(id,'',kind,JSON.stringify({
+    kind,version:'v1',fact:'event '+id,reason:'why',status:'unverified',evidence:'',next:'check',
+  }),JSON.stringify({offset:0,ok,id}));
+  db.exec('BEGIN');
+  for (let i=1;i<=1000;i++) add(i,i<=10?'constraint':'progress');
+  add(1001,'poll');
+  db.exec('COMMIT');
+  const end=fs.statSync(f.transcript).size;
+  const delta={path:f.transcript,start_offset:end,end_offset:end};
+  const seen=[];
+  const valid=(_file,_stat,anchor)=>{seen.push(anchor.id);return anchor.ok;};
+  const plan=(cursor=1000)=>journal.plan(ctx,{event_cursor:cursor,last_note_at:5,transcript_delta:delta},
+    {completed_generations:5},valid);
+  try {
+    assert.equal(plan().reason,null);
+    assert.equal(seen.length,0);
+    add(1002,'constraint',false);
+    add(1003,'correction');
+    add(1004,'decision');
+    const result=plan();
+    assert.equal(result.cursor,1004);
+    assert.equal(result.corrected,true);
+    assert.deepEqual(result.changes.map(e=>e.id),[1,2,3,4,5,6,7,8,9,10,1003,1004]);
+    assert.ok(seen.length<=14,seen.length);
+    seen.length=0;
+    db.exec('BEGIN');
+    for(let i=1005;i<=1024;i++)add(i,'progress');
+    add(1025,'validation');
+    db.exec('COMMIT');
+    const recent=plan(1024);
+    assert.deepEqual(recent.changes.map(e=>e.id),[3,4,5,6,7,8,9,10,...Array.from({length:12},(_,i)=>1014+i)]);
+    assert.ok(seen.length<=23,seen.length);
+    assert.equal(journal.history(ctx,delta,valid).length,1023);
+  } finally {db.close();}
 });

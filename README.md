@@ -1,17 +1,12 @@
-# Codex Checkpoint
+![Codex Checkpoint · Keep your place across compaction](assets/readme/banner.png)
 
 **Pick up a long Codex task after compaction with the exact file path, the decisions that still hold, and the next command to run.**
 
-[![CI](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/wcf778/codex-checkpoint?color=078765)](https://github.com/wcf778/codex-checkpoint/releases/latest) [![GitHub stars](https://img.shields.io/github/stars/wcf778/codex-checkpoint?style=flat&color=eab308)](https://github.com/wcf778/codex-checkpoint/stargazers) [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/wcf778/codex-checkpoint?color=367b80)](https://github.com/wcf778/codex-checkpoint/releases/latest) [![GitHub stars](https://img.shields.io/github/stars/wcf778/codex-checkpoint?style=flat&color=927ebd)](https://github.com/wcf778/codex-checkpoint/stargazers) [![License](https://img.shields.io/badge/license-MIT-5b83ac)](LICENSE)
 
-[简体中文](README.zh-CN.md) · [Download the slim plugin](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.0/context-checkpoint-0.7.0.zip) · [Release notes](https://github.com/wcf778/codex-checkpoint/releases/tag/v0.7.0)
+[简体中文](README.zh-CN.md) · [Download the slim plugin](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip) · [Release notes](https://github.com/wcf778/codex-checkpoint/releases/tag/v0.7.1)
 
 > **Local by default.** The plugin records what changed while Codex handles compaction. Save a task note explicitly for one-time recovery. Automatic summaries are optional and can use your model quota.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <img src="assets/readme/hero-light.svg" alt="Codex Checkpoint. Six compactions processed 79.27% fewer transcript bytes. The sidecar fixture reduced input bytes by 54.67%. Default hooks make zero model calls." width="100%">
-</picture>
 
 **Contents** · [Why](#why) · [Footprint](#footprint) · [Install](#install) · [Try it](#try-it) · [Use cases](#use-cases) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Tools](#tools) · [Security and privacy](#security-and-privacy) · [Automatic summaries](#automatic-summaries) · [Context Mode](#context-mode) · [License](#license) · [Community](#community)
 
@@ -26,13 +21,34 @@ A test finished on Linux. Windows is still unverified. Your next step is to repr
 
 ## Footprint
 
-| Measured on macOS | 0.6.0 installation | 0.7.0 slim ZIP after installation |
-|---|---:|---:|
-| Plugin directory, file bytes | 282,873 B | **97,352 B** |
-| Allocated disk space | 332 KiB | **144 KiB** |
-| Git root lookups per scoped prompt in the test workspace | 2 | **1** |
+Start with native Codex if its summary is enough. Add Checkpoint for inspectable history and one-time restores. Choose [Context Mode](https://github.com/mksglu/context-mode) for broader tool-output handling. The optional adapter connects Checkpoint to its search tools.
 
-The slim package keeps all four hooks, the CLI, the explicit skill and the optional adapter. Tests and build tools stay in the source checkout. The **56.6%** disk reduction excludes optional dependencies and saved user data. Allocation varies by filesystem. The source installation below includes development files.
+| Setup | Extra disk | Prompt hook¹ | What runs |
+|---|---:|---:|---|
+| Codex alone | 0 B | — | No additional plugin |
+| **Checkpoint 0.7.1 slim** | **144 KiB** | 115.8 ms | Local lifecycle hooks |
+| Context Mode 2.2.20 | 6.89 MiB | 97.9 ms | Its own hooks and MCP server |
+| Checkpoint slim + adapter dependencies | 33.51 MiB | 117.8 ms | Same Checkpoint hooks, MCP on demand |
+
+¹ Median wall time of a single `UserPromptSubmit` command, including Node startup. The dash means there is no plugin command to time. Native Codex itself uses resources. These figures exclude model responses and MCP server startup. Both Checkpoint rows use the same hook. The timing difference between them reflects run-to-run variability.
+
+<details>
+<summary><b>Measurement method, samples and package sizes</b></summary>
+
+On macOS with Codex CLI 0.177.4 and Node 26.13.1, each setup used a separate temporary home. We measured allocated files in the installed plugin directory before the first prompt, excluding Codex, marketplace snapshots, caches outside that directory and user history. The Context Mode arm uses its pinned npm distribution as a local Codex plugin. The adapter arm includes npm dependencies, with no second set of global hooks.
+
+After one warm-up per plugin we rotated the order for 11 direct hook invocations in the same Git fixture. The test covers a single event, with no model request. The plugins perform different work. [Raw measurements](bench/footprint-0.7.1.json) · [Harness](scripts/footprint.py)
+
+The slim plugin contains 98,791 file bytes. Its allocated space was 144 KiB versus 332 KiB for the 0.6.0 source install on this Mac. The source install includes development files. To reproduce from the repository root on macOS with Python 3, Node 24.15+, Git and Codex on PATH, choose a fresh build directory.
+
+```sh
+npm --prefix plugins/context-checkpoint ci --ignore-scripts
+npm --prefix plugins/context-checkpoint/integrations/context-mode ci --ignore-scripts
+npm --prefix plugins/context-checkpoint run package -- work/footprint
+python3 scripts/footprint.py plugins/context-checkpoint/work/footprint
+```
+
+</details>
 
 ## Install
 
@@ -40,12 +56,12 @@ Use Codex with command hooks and plugin support, plus Node.js 18 or later on PAT
 
 ### Slim ZIP
 
-Download [context-checkpoint-0.7.0.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.0/context-checkpoint-0.7.0.zip) and [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.0/SHA256SUMS) into the same directory. On macOS or Linux, run these commands there and keep the extracted folder in place.
+Download [context-checkpoint-0.7.1.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip) and [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/SHA256SUMS) into the same directory. On macOS or Linux, run these commands there and keep the extracted folder in place.
 
 ```sh
 shasum -a 256 -c SHA256SUMS &&
-unzip context-checkpoint-0.7.0.zip &&
-codex plugin marketplace add "$PWD/context-checkpoint-0.7.0" &&
+unzip context-checkpoint-0.7.1.zip &&
+codex plugin marketplace add "$PWD/context-checkpoint-0.7.1" &&
 codex plugin add context-checkpoint@context-checkpoint
 ```
 
@@ -55,10 +71,10 @@ codex plugin add context-checkpoint@context-checkpoint
 Compare the SHA-256 with the downloaded checksum before extracting.
 
 ```powershell
-$hash = (Get-FileHash .\context-checkpoint-0.7.0.zip -Algorithm SHA256).Hash
+$hash = (Get-FileHash .\context-checkpoint-0.7.1.zip -Algorithm SHA256).Hash
 if ($hash -ne ((Get-Content .\SHA256SUMS -Raw) -split '\s+')[0]) { throw "SHA-256 mismatch" }
-Expand-Archive .\context-checkpoint-0.7.0.zip -DestinationPath .
-codex plugin marketplace add (Resolve-Path .\context-checkpoint-0.7.0).Path
+Expand-Archive .\context-checkpoint-0.7.1.zip -DestinationPath .
+codex plugin marketplace add (Resolve-Path .\context-checkpoint-0.7.1).Path
 codex plugin add context-checkpoint@context-checkpoint
 ```
 
@@ -131,10 +147,7 @@ Use [`status`](#tools) to inspect `manual_pending`, `semantic_generation`, `rest
 
 ## Benchmarks
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/inputs-dark.svg">
-  <img src="assets/readme/inputs-light.svg" alt="Full reread 1,015,521 B versus 210,506 B captured. Raw sidecar input 179,274 B versus 81,263 B projected." width="100%">
-</picture>
+![Transcript bytes fell 79.27%, sidecar input 54.67% and repeat log reads 50%.](assets/readme/bytes.png)
 
 The [six-generation fixture](plugins/context-checkpoint/bench/benchmark.cjs) grows one transcript by five appends. A second test masks explicit binary envelopes and folds oversized exact duplicates in a temporary sidecar view. It checks that the original SHA-256 stays unchanged.
 
@@ -142,8 +155,9 @@ The [six-generation fixture](plugins/context-checkpoint/bench/benchmark.cjs) gro
 |---|---:|---:|---:|
 | Full reread vs. new transcript ranges | 1,015,521 B | 210,506 B | **79.27%** |
 | Raw deltas vs. sidecar view | 179,274 B | 81,263 B | **54.67%** |
+| Repeat log lookup, 0.7.0 vs. 0.7.1 | 2,097,234 B | 1,048,617 B | **50.00%** |
 
-These measurements cover bytes in two synthetic tests. They do not establish token savings, lower cost, faster model responses or fewer compactions.
+The third row measures source bytes requested by a repeated [adapter lookup](plugins/context-checkpoint/integrations/context-mode/reproduce.test.mjs). A separate explicit read verifies the file again. All three tests use synthetic data. They do not establish token savings, lower cost, faster model responses or fewer compactions.
 
 <details>
 <summary><b>How much task state survived? Historical host test</b></summary>
@@ -170,10 +184,7 @@ npm run package -- work/marketplace
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/flow-dark.svg">
-  <img src="assets/readme/flow-light.svg" alt="PreCompact saves the delta. Codex compacts. PostCompact commits the cursor. SessionStart checks the source and restores an eligible note once." width="100%">
-</picture>
+![Save the checkpoint, verify its source, deliver the note once.](assets/readme/restore.png)
 
 1. `PreCompact` saves unseen bytes or records a reference in scoped mode. A replaced transcript resets the cursor.
 2. Codex performs native compaction. `PostCompact` commits the generation. A matching root `SessionStart` can finish an interrupted commit.
@@ -182,7 +193,7 @@ npm run package -- work/marketplace
 
 ## Tools
 
-Run the CLI **from the target workspace**. Point `runner` at the installed plugin or a source checkout. For the slim package the file is inside `context-checkpoint-0.7.0/plugins/context-checkpoint/hooks/`.
+Run the CLI **from the target workspace**. Point `runner` at the installed plugin or a source checkout. For the slim package the file is inside `context-checkpoint-0.7.1/plugins/context-checkpoint/hooks/`.
 
 ```sh
 runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
@@ -196,7 +207,7 @@ node "$runner" show-context --thread-id "$thread"
 |---|---|
 | `sessions --storage` / `sessions --discover` | Measure local state or find alternate identities for the same workspace. |
 | `status` / `history` | Inspect the cursor, gaps, restore eligibility and retained generations. |
-| `show` / `show --generation 1` | Read the current report or a retained positive generation. |
+| `show` / `show --generation 1` | Read a retained report, including generation 0 when listed as registered. |
 | `show-context` | Preview the note prepared for the host. |
 | `refresh --schema` / `refresh` | Inspect the format, then save JSON from stdin and verify it by reading it back. |
 | `record --schema` / `record` / `events` | Inspect, write and list structured events in experimental adaptive mode. |
@@ -236,6 +247,8 @@ The plugin retains 12 compaction references plus the initial registration when p
 
 Set `"strategy": "adaptive"` in the same file. Use `record` to save material changes against the active thread. The [local policy](plugins/context-checkpoint/hooks/policy.cjs) considers corrections, version changes, validation and the age of pending information. [Events](plugins/context-checkpoint/schemas/event.schema.json) live in SQLite. A verified event requires an evidence field. The model must explicitly record changes. Switch back to `fixed` to resume the predictable cadence.
 
+**Why fixed remains the default for automatic summaries.** In two scripted seven-compaction replays with real model calls, adaptive picked up both corrections at step 3. Including two extra calls for event recording, both strategies made six requests. Adaptive used 69,301 input plus output tokens in 299.282 seconds of cumulative request time. Fixed used 69,457 in 296.153 seconds. Adaptive missed the time criterion and included temporary folder names in the project labels. The plugin now keeps those labels out of the event data sent for summarization. That fix has an offline regression test only. These replays do not measure natural compaction frequency.
+
 </details>
 
 <details>
@@ -273,7 +286,7 @@ adapter="/absolute/path/to/plugins/context-checkpoint/integrations/context-mode/
 node "$adapter" find outputs/run.log v1 TASK817 | node "$adapter" read
 ```
 
-The lookup returns the first literal match and a reference. `read` verifies project, file and row hashes. Repeated queries reuse indexed blocks but still scan the source. Index only approved files in `outputs/` or `outputs_*/`. Exclude secrets, transcripts and checkpoint data.
+The lookup returns the first literal match and a reference. `read` verifies project, file and row hashes. A repeated find uses the indexed block as a hint, then validates the first literal match and the full SHA-256 in one scan. Index only approved files in `outputs/` or `outputs_*/`. Exclude secrets, transcripts and checkpoint data.
 
 </details>
 
@@ -282,6 +295,8 @@ The lookup returns the first literal match and a reference. `read` verifies proj
 [MIT](LICENSE). The optional Context Mode dependency retains its [own license](https://github.com/mksglu/context-mode/blob/main/LICENSE).
 
 ## Community
+
+<img src="assets/context-checkpoint-logo.png" width="72" alt="Codex Checkpoint">
 
 [Report a bug](https://github.com/wcf778/codex-checkpoint/issues/new) · [Contribute a change](https://github.com/wcf778/codex-checkpoint/pulls) · [Report a security issue privately](SECURITY.md)
 

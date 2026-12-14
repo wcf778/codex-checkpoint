@@ -23,13 +23,26 @@ function source(file, version) {
   const project = hash(root);
   const directory = path.join(home,'plugin-data','context-checkpoint','evidence',project);
   fs.mkdirSync(directory,{recursive:true, mode:0o700});
-  return {absolute, directory, project, version, relative};
+  return {absolute, directory, project, version, relative, stamp:stamp(fs.statSync(absolute,{bigint:true}))};
+}
+
+// Metadata detects concurrent writes and replacements. It never replaces hashing the source.
+function stamp(stat) {
+  return [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
+}
+
+function unchanged(s,fd) {
+  if ((fd!==undefined && stamp(fs.fstatSync(fd,{bigint:true}))!==s.stamp) ||
+      fs.realpathSync(s.absolute)!==s.absolute || stamp(fs.statSync(s.absolute,{bigint:true}))!==s.stamp) {
+    throw Error('source changed');
+  }
 }
 
 function scan(s, query, target) {
   const f = fs.openSync(s.absolute,'r');
   const buf = Buffer.alloc(65536);
   const digest = createHash('sha256');
+  const decoder = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
   let rest = Buffer.alloc(0), line = 0, hit;
   const blocks = new Map();
   let block = '', bytes = 0, offset = 0;
@@ -42,14 +55,19 @@ function scan(s, query, target) {
     block=''; bytes=0;
   }
   function add(chunk, newline = true) {
-    const text = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(chunk);
+    const text = decoder.decode(chunk);
     if (chunk.length>65536 || text.includes('\0') || /(?:BEGIN .*PRIVATE KEY|authorization:\s*bearer|api[_-]?key\s*[:=]|\bsk-[a-z0-9_-]{20,})/i.test(text)) throw Error('sensitive or oversized record');
-    if (bytes + chunk.length + 1 > 65536) flush();
     line++;
+    if (target) {
+      if (line===target) hit={line,text};
+      return;
+    }
+    if (bytes + chunk.length + 1 > 65536) flush();
     block+=text+'\n'; bytes+=chunk.length+Number(newline);
-    if (!hit && (target ? line===target : text.includes(query))) hit={line,text};
+    if (!hit && text.includes(query)) hit={line,text};
   }
   try {
+    unchanged(s,f);
     for (;;) {
       const n = fs.readSync(f,buf,0,buf.length,null);
       if (!n) break;
@@ -62,12 +80,13 @@ function scan(s, query, target) {
     }
     if (rest.length) add(rest, false);
     flush();
+    unchanged(s,f);
   } finally { fs.closeSync(f); }
   return {blocks, hit, sha256:digest.digest('hex')};
 }
 
 async function connect(s) {
-  const client = new Client({name:'checkpoint-evidence', version:'0.7.0'});
+  const client = new Client({name:'checkpoint-evidence', version:'0.7.1'});
   const env = {HOME:s.directory,USERPROFILE:s.directory,PATH:process.env.PATH};
   for (const k of ['SystemRoot','TMPDIR','TEMP','LANG']) if (process.env[k]) env[k]=process.env[k];
   await client.connect(new StdioClientTransport({command:process.execPath,args:[server,'--agent','codex'],cwd:s.directory,env,stderr:'pipe'}));
@@ -80,25 +99,47 @@ async function call(client,name,args) {
   return result.content.map(c=>c.text||'').join('\n');
 }
 
-// Validate the entire input before handing any part to the optional service.
+function verified(result,id,query) {
+  const start=result.indexOf(id);
+  return start>=0 && result.includes(query,start+id.length);
+}
+
+// A cached block ID only routes an MCP query. The local scan remains authoritative
+// for the full digest, first literal occurrence and exact row returned to the caller.
 export async function lookup(file,version,query) {
   if (typeof query!=='string' || !query.trim() || query.length>160 || /[\r\n]/.test(query)) throw Error('one literal query required');
   const s=source(file,version);
-  const {blocks,hit,sha256}=scan(s,query);
-  if (!hit) throw Error('literal absent');
+  const key=hash(JSON.stringify([s.project,version,s.relative,query]));
   const db=new DatabaseSync(path.join(s.directory,'chunks.sqlite'));
   let client, indexed=0, reused=0;
   try {
-    db.exec('CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY)');
-    client=await connect(s);
+    db.exec(`CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS hints (key TEXT UNIQUE, block TEXT, digest TEXT)`);
+    const hint=db.prepare('SELECT block,digest FROM hints WHERE key=?').get(key);
+    const search=id=>call(client,'ctx_search',{queries:[query],source:id});
+    let candidate;
+    if (hint) {
+      client=await connect(s);
+      candidate=await search(hint.block);
+    }
+    const {blocks,hit,sha256}=scan(s,query);
+    if (!hit) throw Error('literal absent');
+    const ref={project:s.project, path:s.relative, version, sha256, line:hit.line, row:hash(hit.text)};
+    const text=hit.text.length<=1024 ? hit.text : undefined;
+    if (hint && hint.digest===sha256 && hint.block===hit.id && verified(candidate,hit.id,query)) {
+      return {ref,text,indexed:0,reused:blocks.size,unique:blocks.size};
+    }
+    client ??= await connect(s);
     const cached=db.prepare('SELECT id FROM chunks WHERE id=?');
     const store=db.prepare('INSERT OR IGNORE INTO chunks VALUES(?)');
     const index=async (b) => {
       const f=fs.openSync(s.absolute,'r');
       let content;
       try {
+        unchanged(s,f);
         const data=Buffer.alloc(b.length);
         if (fs.readSync(f,data,0,b.length,b.offset)!==b.length) throw Error('source changed');
+        unchanged(s,f);
         content=data.toString('utf8');
         if (!content.endsWith('\n')) content+='\n';
         if (hash(JSON.stringify([s.project,version,s.relative,hash(content)]))!==b.id) throw Error('source changed');
@@ -106,19 +147,25 @@ export async function lookup(file,version,query) {
       await call(client,'ctx_index',{source:b.id,content});
       store.run(b.id); indexed++;
     };
+    let hitReused=false;
     for (const b of blocks.values()) {
-      if (cached.get(b.id)) reused++;
-      else await index(b);
+      if (cached.get(b.id)) {
+        reused++;
+        if (b.id===hit.id) hitReused=true;
+      } else await index(b);
     }
-    const search=()=>call(client,'ctx_search',{queries:[query],source:hit.id});
-    let found=await search();
-    if (!found.includes(hit.id) && reused) {
-      await index(blocks.get(hit.id)); reused--; found=await search();
+    let found=hint?.block===hit.id ? candidate : await search(hit.id);
+    if (!verified(found,hit.id,query) && hitReused) {
+      // The upstream index may have been cleared independently of our local metadata.
+      await index(blocks.get(hit.id));
+      reused--;
+      found=await search(hit.id);
     }
-    if (!found.includes(hit.id) || !found.slice(found.indexOf(hit.id)).includes(query)) throw Error('unverified MCP hit');
-    const ref={project:s.project, path:s.relative, version, sha256, line:hit.line, row:hash(hit.text)};
-    const text=readEvidence(ref);
-    return {ref, text:text.length<=1024?text:undefined, indexed,reused,unique:blocks.size};
+    if (!verified(found,hit.id,query)) throw Error('unverified MCP hit');
+    unchanged(s);
+    db.prepare('INSERT OR REPLACE INTO hints (key,block,digest) VALUES(?,?,?)').run(key,hit.id,sha256);
+    db.exec('DELETE FROM hints WHERE rowid IN (SELECT rowid FROM hints ORDER BY rowid DESC LIMIT -1 OFFSET 256)');
+    return {ref,text,indexed,reused,unique:blocks.size};
   } finally {db.close(); if (client) await client.close();}
 }
 

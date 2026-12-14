@@ -1691,12 +1691,14 @@ function runCli(argv, env) {
   }
   if (command === 'show') {
     const generationText = option(argv, '--generation');
-    if (!generationText) {
+    if (generationText === null) {
       process.stdout.write(fs.readFileSync(ctx.markdown, 'utf8'));
       return;
     }
-    const generation = Number.parseInt(generationText, 10);
-    if (!Number.isInteger(generation) || generation < 1) throw new Error('--generation must be a positive integer');
+    const generation = Number(generationText);
+    if (!/^\d+$/.test(generationText) || !Number.isSafeInteger(generation)) {
+      throw new Error('--generation must be a non-negative safe integer');
+    }
     const selected = readJson(historyPath(ctx, generation));
     if (!selected) throw new Error(`generation ${generation} is not retained`);
     process.stdout.write(renderMarkdown(selected));

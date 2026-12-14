@@ -1,17 +1,12 @@
-# Codex Checkpoint
+![Codex Checkpoint · 压缩后接着做](assets/readme/banner.png)
 
 **让 Codex 在压缩后接着做。保存准确路径、仍然有效的决定，以及下一条要运行的命令。**
 
-[![CI](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/wcf778/codex-checkpoint?color=078765)](https://github.com/wcf778/codex-checkpoint/releases/latest) [![GitHub stars](https://img.shields.io/github/stars/wcf778/codex-checkpoint?style=flat&color=eab308)](https://github.com/wcf778/codex-checkpoint/stargazers) [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wcf778/codex-checkpoint/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/wcf778/codex-checkpoint?color=367b80)](https://github.com/wcf778/codex-checkpoint/releases/latest) [![GitHub stars](https://img.shields.io/github/stars/wcf778/codex-checkpoint?style=flat&color=927ebd)](https://github.com/wcf778/codex-checkpoint/stargazers) [![License](https://img.shields.io/badge/license-MIT-5b83ac)](LICENSE)
 
-[English](README.md) · [下载精简版](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.0/context-checkpoint-0.7.0.zip) · [更新记录](https://github.com/wcf778/codex-checkpoint/releases/tag/v0.7.0)
+[English](README.md) · [下载精简版](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip) · [更新记录](https://github.com/wcf778/codex-checkpoint/releases/tag/v0.7.1)
 
 > **默认在本地运行。** Codex 负责压缩，插件记录变化。需要恢复任务时，主动保存一份任务摘要，压缩后只恢复一次。自动摘要需单独启用，可能消耗模型额度。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <img src="assets/readme/hero-light.svg" alt="Codex Checkpoint。六轮压缩样例减少 79.27% 的会话处理字节，临时摘要视图减少 54.67% 的输入字节。默认钩子不额外调用模型。" width="100%">
-</picture>
 
 **目录** · [为什么用](#为什么用) · [安装占用](#安装占用) · [安装](#安装) · [试一试](#试一试) · [使用场景](#使用场景) · [基准测试](#基准测试) · [工作原理](#工作原理) · [命令](#命令) · [安全与隐私](#安全与隐私) · [自动摘要](#自动摘要) · [Context Mode](#context-mode) · [许可证](#许可证) · [参与项目](#参与项目)
 
@@ -26,13 +21,34 @@ Linux 测试已经跑完，Windows 还没验证。下一步是拿指定的输入
 
 ## 安装占用
 
-| macOS 实测 | 0.6.0 原安装版 | 0.7.0 精简 ZIP 安装后 |
-|---|---:|---:|
-| 插件目录文件大小合计 | 282,873 B | **97,352 B** |
-| 文件系统分配空间 | 332 KiB | **144 KiB** |
-| 测试工作区内每条提示查询 Git 根目录的次数 | 2 次 | **1 次** |
+原生摘要够用时，可以直接用 Codex。想查看历史、在压缩后恢复一次任务状态，可以装 Checkpoint。需要处理多种工具输出时，可选 [Context Mode](https://github.com/mksglu/context-mode)。也可以只给 Checkpoint 加装检索适配器。
 
-精简版保留四个钩子、命令行、手动技能和可选检索适配器。测试与构建工具留在源码仓库。磁盘分配空间减少 **56.6%**，统计不包括可选依赖与用户数据。实际分配空间随文件系统变化。从 GitHub 源码安装仍会包含开发文件。
+| 配置 | 额外磁盘占用 | 提示钩子耗时¹ | 运行内容 |
+|---|---:|---:|---|
+| 原生 Codex | 0 B | — | 无额外插件 |
+| **Checkpoint 0.7.1 精简版** | **144 KiB** | 115.8 ms | 本地生命周期钩子 |
+| Context Mode 2.2.20 | 6.89 MiB | 97.9 ms | 自带钩子与 MCP 服务 |
+| 精简版 + 适配器依赖 | 33.51 MiB | 117.8 ms | 原有 Checkpoint 钩子，按需调用 MCP |
+
+¹ 单独执行一次 `UserPromptSubmit` 的耗时中位数，含 Node 启动。横线表示没有插件命令可测。0 B 仅指额外插件占用，Codex 本身仍消耗资源。未计入模型响应和 MCP 服务启动。两个 Checkpoint 配置执行相同的提示钩子，耗时差异属于本次测量波动。
+
+<details>
+<summary><b>测量方法、原始样本与安装包大小</b></summary>
+
+在 macOS、Codex CLI 0.177.4、Node 26.13.1 上，每组使用独立临时主目录。首次提示前统计已安装插件目录内文件的磁盘分配空间，排除 Codex 本体、市场快照、目录外缓存和用户历史。Context Mode 组使用锁定的 npm 发行包作为本地 Codex 插件。适配器组包含 npm 依赖，不额外启用第二套全局钩子。
+
+各插件先预热一次，再在同一个 Git 测试仓库中轮换顺序，各直接执行 11 次提示钩子。各插件处理的工作不同，测试仅覆盖单一事件，未调用模型。[原始样本](bench/footprint-0.7.1.json) · [测量脚本](scripts/footprint.py)
+
+精简版插件文件合计 98,791 字节，在这台 Mac 上占 144 KiB。0.6.0 源码安装版占 332 KiB，包含开发文件。在 macOS 上准备 Python 3、Node 24.15+、Git 和 Codex，从仓库根目录执行以下命令，使用尚不存在的构建目录。
+
+```sh
+npm --prefix plugins/context-checkpoint ci --ignore-scripts
+npm --prefix plugins/context-checkpoint/integrations/context-mode ci --ignore-scripts
+npm --prefix plugins/context-checkpoint run package -- work/footprint
+python3 scripts/footprint.py plugins/context-checkpoint/work/footprint
+```
+
+</details>
 
 ## 安装
 
@@ -40,12 +56,12 @@ Linux 测试已经跑完，Windows 还没验证。下一步是拿指定的输入
 
 ### 精简 ZIP
 
-把 [context-checkpoint-0.7.0.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.0/context-checkpoint-0.7.0.zip) 与 [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.0/SHA256SUMS) 下载到同一目录。macOS 或 Linux 用户在该目录执行下列命令。安装后保留解压目录。
+把 [context-checkpoint-0.7.1.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip) 与 [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/SHA256SUMS) 下载到同一目录。macOS 或 Linux 用户在该目录执行下列命令。安装后保留解压目录。
 
 ```sh
 shasum -a 256 -c SHA256SUMS &&
-unzip context-checkpoint-0.7.0.zip &&
-codex plugin marketplace add "$PWD/context-checkpoint-0.7.0" &&
+unzip context-checkpoint-0.7.1.zip &&
+codex plugin marketplace add "$PWD/context-checkpoint-0.7.1" &&
 codex plugin add context-checkpoint@context-checkpoint
 ```
 
@@ -55,10 +71,10 @@ codex plugin add context-checkpoint@context-checkpoint
 先确认 SHA-256 与下载的校验文件一致，再解压安装。
 
 ```powershell
-$hash = (Get-FileHash .\context-checkpoint-0.7.0.zip -Algorithm SHA256).Hash
+$hash = (Get-FileHash .\context-checkpoint-0.7.1.zip -Algorithm SHA256).Hash
 if ($hash -ne ((Get-Content .\SHA256SUMS -Raw) -split '\s+')[0]) { throw "SHA-256 mismatch" }
-Expand-Archive .\context-checkpoint-0.7.0.zip -DestinationPath .
-codex plugin marketplace add (Resolve-Path .\context-checkpoint-0.7.0).Path
+Expand-Archive .\context-checkpoint-0.7.1.zip -DestinationPath .
+codex plugin marketplace add (Resolve-Path .\context-checkpoint-0.7.1).Path
 codex plugin add context-checkpoint@context-checkpoint
 ```
 
@@ -130,10 +146,7 @@ Windows 尚未验证。下一步运行 npm test。展示保存内容，先不要
 
 ## 基准测试
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/inputs-dark.svg">
-  <img src="assets/readme/inputs-light.svg" alt="全量重读 1,015,521 B，增量捕获 210,506 B。摘要原始输入 179,274 B，临时视图 81,263 B。" width="100%">
-</picture>
+![会话增量、摘要输入和重复查日志的读取字节分别减少 79.27%、54.67% 和 50%。](assets/readme/bytes-zh.png)
 
 [六轮测试](plugins/context-checkpoint/bench/benchmark.cjs)从一份会话文件开始，连续追加五次。另一项测试在临时视图中遮蔽明确标识的二进制内容，折叠大段完全重复的字符串，并核对原始文件的 SHA-256 保持不变。
 
@@ -141,8 +154,9 @@ Windows 尚未验证。下一步运行 npm test。展示保存内容，先不要
 |---|---:|---:|---:|
 | 全量重读与新增范围捕获 | 1,015,521 B | 210,506 B | **79.27%** |
 | 原始增量与临时摘要视图 | 179,274 B | 81,263 B | **54.67%** |
+| 日志复查，0.7.0 与 0.7.1 | 2,097,234 B | 1,048,617 B | **50.00%** |
 
-这两项合成测试统计的是字节数。仅凭这些结果，无法推算整项任务的 Token、费用、响应时间或压缩次数。
+第三行统计[适配器重复查询](plugins/context-checkpoint/integrations/context-mode/reproduce.test.mjs)请求读取的原文字节。单独执行 read 会再次验证文件。三项均为合成测试。仅凭这些结果，无法推算整项任务的 Token、费用、响应时间或压缩次数。
 
 <details>
 <summary><b>压缩后保住了多少任务信息？历史宿主测试</b></summary>
@@ -169,10 +183,7 @@ npm run package -- work/marketplace
 
 ## 工作原理
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/flow-dark.svg">
-  <img src="assets/readme/flow-light.svg" alt="压缩前记录增量，Codex 原生压缩后提交游标。会话恢复时核对来源，符合条件的摘要只注入一次。" width="100%">
-</picture>
+![保存检查点、核对来源、单次恢复。](assets/readme/restore.png)
 
 1. `PreCompact` 保存新增字节，指定项目模式下记录引用。会话源被替换时重置游标。
 2. Codex 执行原生压缩，`PostCompact` 提交本代记录。匹配的主会话 `SessionStart` 可以补完中断的提交。
@@ -181,7 +192,7 @@ npm run package -- work/marketplace
 
 ## 命令
 
-请在**目标工作区**执行命令。把 `runner` 指向安装目录或源码中的脚本。精简版脚本位于 `context-checkpoint-0.7.0/plugins/context-checkpoint/hooks/`。
+请在**目标工作区**执行命令。把 `runner` 指向安装目录或源码中的脚本。精简版脚本位于 `context-checkpoint-0.7.1/plugins/context-checkpoint/hooks/`。
 
 ```sh
 runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
@@ -195,7 +206,7 @@ node "$runner" show-context --thread-id "$thread"
 |---|---|
 | `sessions --storage` / `sessions --discover` | 统计存储，或查找同一工作区的其他身份 |
 | `status` / `history` | 核对游标、缺口、恢复资格与保留的代次 |
-| `show` / `show --generation 1` | 查看当前报告或仍保留的正整数代次 |
+| `show` / `show --generation 1` | 查看当前报告或历史记录，支持列出的第 0 代注册记录 |
 | `show-context` | 预览准备交给宿主的摘要 |
 | `refresh --schema` / `refresh` | 查看格式，从标准输入保存 JSON 并读回核验 |
 | `record --schema` / `record` / `events` | 在实验性自适应模式检查、写入和列出事件 |
@@ -235,6 +246,8 @@ node "$runner" show-context --thread-id "$thread"
 
 在同一配置文件设置 `"strategy": "adaptive"`，用 `record` 为当前线程保存关键变化。[本地规则](plugins/context-checkpoint/hooks/policy.cjs)考虑用户纠正、版本切换、验证状态与待处理信息的新鲜度。[结构化事件](plugins/context-checkpoint/schemas/event.schema.json)保存在 SQLite，标为已验证时必须提供证据字段。模型需要显式记录变化。改回 `fixed` 即恢复固定频率。
 
+**为什么自动摘要仍默认采用固定策略？** 两个脚本场景各压缩七次，实际调用模型。动态策略在第 3 次就采纳了两次换版。计入维护事件的两次额外请求后，两组各调用 6 次。动态组输入与输出共 69,301 Token，累计耗时 299.282 秒。固定组共 69,457 Token，耗时 296.153 秒。动态组耗时未达标，还把临时目录名带入了项目名。现已从发给摘要模型的事件中移除目录标签，该修复仅通过离线回归测试。脚本回放无法衡量真实任务的压缩频率。
+
 </details>
 
 <details>
@@ -272,7 +285,7 @@ adapter="/absolute/path/to/plugins/context-checkpoint/integrations/context-mode/
 node "$adapter" find outputs/run.log v1 TASK817 | node "$adapter" read
 ```
 
-查询返回第一处字面匹配与证据引用。`read` 会核对项目、原件及行哈希。重复查询复用已索引的块，仍会扫描原文。仅索引 `outputs/` 或 `outputs_*/` 下获准的文件，排除密钥、会话与检查点。
+查询返回第一处字面匹配与证据引用。`read` 会核对项目、原件及行哈希。重复查询先用索引定位候选块，再一次扫描原文，核对首处字面匹配与全文件 SHA-256。仅索引 `outputs/` 或 `outputs_*/` 下获准的文件，排除密钥、会话与检查点。
 
 </details>
 
@@ -281,6 +294,8 @@ node "$adapter" find outputs/run.log v1 TASK817 | node "$adapter" read
 本仓库采用 [MIT](LICENSE)。独立依赖 Context Mode 适用其[原有许可证](https://github.com/mksglu/context-mode/blob/main/LICENSE)。
 
 ## 参与项目
+
+<img src="assets/context-checkpoint-logo.png" width="72" alt="Codex Checkpoint">
 
 [反馈问题](https://github.com/wcf778/codex-checkpoint/issues/new) · [贡献代码](https://github.com/wcf778/codex-checkpoint/pulls) · [私下报告安全问题](SECURITY.md)
 

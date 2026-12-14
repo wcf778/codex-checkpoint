@@ -1,0 +1,88 @@
+{
+  "native": {
+    "files": 0,
+    "bytes": 0,
+    "allocated": 0
+  },
+  "slim": {
+    "files": 16,
+    "bytes": 98791,
+    "allocated": 147456,
+    "version": "0.7.1",
+    "hooks": [
+      "PreCompact",
+      "PostCompact",
+      "SessionStart",
+      "UserPromptSubmit"
+    ],
+    "mcp": 0,
+    "samples_ms": [
+      118.35,
+      123.5,
+      117.6,
+      116.46,
+      117.24,
+      115.13,
+      115.78,
+      108.01,
+      111.34,
+      106.51,
+      115.15
+    ],
+    "median_ms": 115.78
+  },
+  "context-mode": {
+    "files": 40,
+    "bytes": 7111226,
+    "allocated": 7229440,
+    "version": "2.2.20",
+    "hooks": [
+      "PostToolUse",
+      "PreToolUse",
+      "SessionStart",
+      "UserPromptSubmit"
+    ],
+    "mcp": 1,
+    "samples_ms": [
+      97.18,
+      97.77,
+      96.91,
+      98.91,
+      101.73,
+      96.4,
+      99.78,
+      97.93,
+      105.4,
+      100.22,
+      85.0
+    ],
+    "median_ms": 97.93
+  },
+  "slim+adapter": {
+    "files": 3691,
+    "bytes": 24758370,
+    "allocated": 35139584,
+    "version": "0.7.1",
+    "hooks": [
+      "PreCompact",
+      "PostCompact",
+      "SessionStart",
+      "UserPromptSubmit"
+    ],
+    "mcp": 0,
+    "samples_ms": [
+      112.88,
+      115.11,
+      124.0,
+      121.57,
+      117.75,
+      119.82,
+      112.63,
+      120.5,
+      114.17,
+      107.63,
+      120.68
+    ],
+    "median_ms": 117.75
+  }
+}

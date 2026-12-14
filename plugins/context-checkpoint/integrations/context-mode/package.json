@@ -1,6 +1,6 @@
 {
   "name": "checkpoint-evidence-adapter",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "engines": {"node": ">=24.15.0"},

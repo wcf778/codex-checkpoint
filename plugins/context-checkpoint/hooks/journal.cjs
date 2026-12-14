@@ -11,6 +11,8 @@ function open(ctx) {
   const file = path.join(ctx.sessionDir,'events.sqlite');
   const db = new DatabaseSync(file);
   db.exec('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, digest TEXT, name TEXT, body TEXT, anchor TEXT)');
+  db.exec(`CREATE INDEX IF NOT EXISTS events_kind ON events(name, id);
+           CREATE INDEX IF NOT EXISTS events_changes ON events(id) WHERE name <> 'poll'`);
   return db;
 }
 
@@ -30,27 +32,59 @@ function record(ctx,value,anchor) {
   } finally { db.close(); }
 }
 
-function history(ctx,delta,valid) {
-  if (!fs.existsSync(path.join(ctx.sessionDir,'events.sqlite'))) return [];
+// Read newest first. The explicit events command may exhaust this iterator.
+// The planner stops once its refresh window is full or a revision supersedes older work.
+function* rows(ctx, delta, valid, after, through = Number.MAX_SAFE_INTEGER, constraintsOnly = false) {
+  if (after >= through || !fs.existsSync(path.join(ctx.sessionDir,'events.sqlite'))) return;
   const db = open(ctx);
   try {
     const stat = fs.statSync(delta.path);
-    const changes = [];
-    const query = db.prepare('SELECT id,body,anchor FROM events WHERE name != ? ORDER BY id DESC');
-    for (const row of query.iterate('poll')) {
+    const filter = constraintsOnly ? "name = 'constraint'" : "name <> 'poll'";
+    const query = db.prepare(`SELECT id,body,anchor FROM events
+      WHERE ${filter} AND id > ? AND id <= ? ORDER BY id DESC`);
+    for (const row of query.iterate(after,through)) {
       const anchor = JSON.parse(row.anchor);
-      if (anchor.offset > delta.end_offset || !valid(delta.path, stat, anchor)) continue;
-      changes.push({id:row.id, project:path.basename(ctx.workspace.root), ...parseChange(JSON.parse(row.body))});
+      if (anchor.offset > delta.end_offset || !valid(delta.path,stat,anchor)) continue;
+      yield {id:row.id, ...parseChange(JSON.parse(row.body))};
     }
-    return changes.reverse();
   } finally { db.close(); }
+}
+
+function history(ctx,delta,valid) {
+  // A checkout basename is a local display label, not the task's project identity.
+  const project = path.basename(ctx.workspace.root);
+  return Array.from(rows(ctx,delta,valid,0), event => ({...event,project})).reverse();
+}
+
+function refreshWindow(ctx,delta,valid,pending,cursor) {
+  // Equivalent to the newest 12 relevant records plus the newest 8 constraints.
+  // A revision excludes older decisions, but earlier constraints still apply.
+  const selected = [];
+  let constraints = 0;
+  function* recent() {
+    yield* pending;
+    yield* rows(ctx,delta,valid,0,cursor);
+  }
+  for (const event of recent()) {
+    selected.push(event);
+    if (event.kind==='constraint') constraints++;
+    if (selected.length===12 || ['version','correction'].includes(event.kind)) break;
+  }
+  if (selected.length && (selected.length<12 || constraints<8)) {
+    const before = selected.at(-1).id - 1;
+    for (const event of rows(ctx,delta,valid,0,before,true)) {
+      selected.push(event);
+      constraints++;
+      if (selected.length>=12 && constraints>=8) break;
+    }
+  }
+  return selected.reverse();
 }
 
 function plan(ctx,checkpoint,meta,valid) {
   const delta = checkpoint.transcript_delta;
-  const changes = history(ctx,delta,valid);
   const cursor = checkpoint.event_cursor || 0;
-  const pending = changes.filter(e=>e.id>cursor);
+  const pending = Array.from(rows(ctx,delta,valid,cursor));
   const fresh = evidence(delta.path,delta.start_offset,delta.end_offset);
   const users = fresh.records.filter(r=>r.role==='user').map(r=>r.text);
   const completed = meta.completed_generations || 0;
@@ -62,11 +96,8 @@ function plan(ctx,checkpoint,meta,valid) {
   const reason = retry && !urgent
     ? (completed+1 >= retry.after ? 'retry' : null)
     : signal || (checkpoint.pending_signal && age>=3 ? 'age' : null);
-  const revision = changes.findLast(e=>['version','correction'].includes(e.kind))?.id || 0;
-  const relevant = changes.filter(e=>e.id>=revision || e.kind==='constraint');
-  const constraints = relevant.filter(e=>e.kind==='constraint').slice(-8);
-  const selected = [...new Set([...constraints,...relevant.slice(-12)])].sort((a,b)=>a.id-b.id);
-  return {reason, cursor:changes.at(-1)?.id || cursor, changes:selected,
+  const changes = reason ? refreshWindow(ctx,delta,valid,pending,cursor) : [];
+  return {reason, cursor:pending[0]?.id || cursor, changes,
     pending:checkpoint.pending_signal || users.some(s=>!/^\s*(进度|状态|继续|progress|status|continue)[?？\s]*$/i.test(s)) || pending.length>0,
     corrected:retry?.corrected || reason==='correction' || pending.some(e=>['correction','version','goal'].includes(e.kind))};
 }

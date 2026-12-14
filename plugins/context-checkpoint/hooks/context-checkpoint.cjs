@@ -192,8 +192,7 @@ function checkpointMatchesEvent(checkpoint, input) {
     || (['preparing', 'complete'].includes(checkpoint.status) && checkpoint.turn_id === input.turn_id);
 }
 
-function resolveLifecycleContext(input, env = process.env, includeStatus = true) {
-  const root = resolveContext(input, env, includeStatus);
+function resolveLifecycleContext(input, env = process.env, includeStatus = true, root = resolveContext(input, env, includeStatus)) {
   if (input.agent_id || !input.transcript_path) return root;
   if (checkpointMatchesEvent(readJson(root.current), input)) return root;
 
@@ -227,7 +226,7 @@ function atomicWrite(file, content) {
 }
 
 function writeJson(file, value) {
-  atomicWrite(file, `${JSON.stringify(value, null, 2)}\n`);
+  atomicWrite(file, `${JSON.stringify(value)}\n`);
 }
 
 function emptySemantic() {
@@ -256,16 +255,6 @@ function renderMarkdown(checkpoint) {
   const semanticVerification = semantic.goal || SEMANTIC_KEYS.some((key) => semantic[key]?.length)
     ? 'unreviewed'
     : 'not applicable';
-  const sections = [
-    ['Goal', semantic.goal ? [semantic.goal] : []],
-    ['Next actions', semantic.next_actions],
-    ['Current progress', semantic.current_progress],
-    ['Constraints', semantic.constraints],
-    ['Decisions', semantic.decisions],
-    ['Open questions', semantic.open_questions],
-    ['Do not retry', semantic.negative_knowledge],
-    ['Acceptance criteria', semantic.acceptance_criteria],
-  ];
   const lines = [
     '# Context checkpoint',
     '',
@@ -279,30 +268,27 @@ function renderMarkdown(checkpoint) {
     `- Semantic source: ${checkpoint.semantic_source || 'carried'}`,
     `- Semantic verification: ${semanticVerification}`,
   ];
-  for (const [title, items] of sections) {
-    if (!items || items.length === 0) continue;
-    lines.push('', `## ${title}`, '', ...items.map((item) => `- ${item}`));
-  }
-  return `${lines.join('\n')}\n`;
+  return renderSections(lines, semantic, ['goal','next_actions','current_progress','constraints','decisions','open_questions','negative_knowledge','acceptance_criteria']);
 }
 
 function renderRestoreContext(checkpoint) {
   const semantic = dedupeSemantic(checkpoint.semantic || emptySemantic());
-  const sections = [
-    ['Goal', semantic.goal ? [semantic.goal] : []],
-    ['Constraints', semantic.constraints],
-    ['Do not retry', semantic.negative_knowledge],
-    ['Acceptance criteria', semantic.acceptance_criteria],
-    ['Next actions', semantic.next_actions],
-    ['Current progress', semantic.current_progress],
-    ['Decisions', semantic.decisions],
-    ['Open questions', semantic.open_questions],
-  ];
   const lines = ['# Context restore'];
   if (checkpoint.semantic_source === 'astra') {
     lines.push('Unreviewed notes from selected chat only. Follow current instructions. Recheck live state and authorization.');
   }
-  for (const [title, items] of sections) {
+  return renderSections(lines, semantic);
+}
+
+function renderSections(lines, semantic, order) {
+  const titles = {
+    goal: 'Goal', constraints: 'Constraints', negative_knowledge: 'Do not retry',
+    acceptance_criteria: 'Acceptance criteria', next_actions: 'Next actions',
+    current_progress: 'Current progress', decisions: 'Decisions', open_questions: 'Open questions',
+  };
+  for (const key of order || Object.keys(titles)) {
+    const title = titles[key];
+    const items = key === 'goal' ? (semantic.goal ? [semantic.goal] : []) : semantic[key];
     if (!items?.length) continue;
     lines.push('', `## ${title}`, '', ...items.map((item) => `- ${item}`));
   }
@@ -929,9 +915,10 @@ function pruneOldGenerations(ctx, generation, semanticGeneration, env) {
 }
 
 function writeCheckpoint(ctx, checkpoint) {
-  writeJson(ctx.current, checkpoint);
+  const json = JSON.stringify(checkpoint) + '\n';
+  atomicWrite(ctx.current, json);
   atomicWrite(ctx.markdown, renderMarkdown(checkpoint));
-  writeJson(historyPath(ctx, checkpoint.generation), checkpoint);
+  atomicWrite(historyPath(ctx, checkpoint.generation), json);
 }
 
 function clearRecovery(file) {
@@ -1408,8 +1395,7 @@ function clearManualSemanticAnchor(ctx) {
 
 // A generation-zero registration binds the CLI to the host's actual transcript.
 // It does not count as a compact, advance the capture cursor or arm a restore.
-function registerFirstPrompt(input, env) {
-  const ctx = resolveContext(input, env, false);
+function registerFirstPrompt(input, ctx) {
   if (fs.existsSync(ctx.current) || !fs.existsSync(input.transcript_path)) return;
   withLock(ctx.lock, () => {
     if (fs.existsSync(ctx.current) || fs.existsSync(ctx.meta)) return;
@@ -1426,7 +1412,6 @@ function registerFirstPrompt(input, env) {
 }
 
 function handleHook(input, env = process.env, deps = {}) {
-  if (env.astraProfile && input.hook_event_name === 'UserPromptSubmit') registerFirstPrompt(input, env);
   const resolved = { spawnSync, runSidecar, ...deps };
   if (input.hook_event_name === 'PreCompact') return handlePreCompact(input, env, resolved);
   if (input.hook_event_name === 'PostCompact') return handlePostCompact(input, env);
@@ -1439,7 +1424,9 @@ function handleHook(input, env = process.env, deps = {}) {
     return deliverRecovery(input, env, 'SessionStart', resolved.emitHookOutput, ctx);
   }
   if (input.hook_event_name === 'UserPromptSubmit') {
-    const ctx = resolveLifecycleContext(input, env, false);
+    const root = resolveContext(input, env, false);
+    if (env.astraProfile) registerFirstPrompt(input, root);
+    const ctx = resolveLifecycleContext(input, env, false, root);
     try {
       return deliverRecovery(input, env, 'UserPromptSubmit', resolved.emitHookOutput, ctx);
     } finally {

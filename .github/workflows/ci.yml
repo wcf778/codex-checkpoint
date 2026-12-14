@@ -52,3 +52,34 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node --test ../../tests/context-checkpoint.test.cjs
+
+  distribution:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: plugins/context-checkpoint
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - run: npm ci --ignore-scripts
+      - run: npm run package -- work/marketplace
+      - name: Run the original tests against packaged files
+        run: |
+          dest=work/marketplace/plugins/context-checkpoint
+          cp -R tests bench "$dest/"
+          cp integrations/context-mode/reproduce.test.mjs "$dest/integrations/context-mode/"
+          cd "$dest"
+          node --test tests/context-checkpoint.test.cjs
+          node bench/benchmark.cjs
+      - name: Replay the packaged MCP adapter
+        if: runner.os == 'Linux'
+        run: |
+          cd work/marketplace/plugins/context-checkpoint/integrations/context-mode
+          npm ci --ignore-scripts
+          node --test reproduce.test.mjs

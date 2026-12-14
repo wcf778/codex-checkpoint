@@ -67,7 +67,7 @@ function scan(s, query, target) {
 }
 
 async function connect(s) {
-  const client = new Client({name:'checkpoint-evidence', version:'0.6.0'});
+  const client = new Client({name:'checkpoint-evidence', version:'0.7.0'});
   const env = {HOME:s.directory,USERPROFILE:s.directory,PATH:process.env.PATH};
   for (const k of ['SystemRoot','TMPDIR','TEMP','LANG']) if (process.env[k]) env[k]=process.env[k];
   await client.connect(new StdioClientTransport({command:process.execPath,args:[server,'--agent','codex'],cwd:s.directory,env,stderr:'pipe'}));

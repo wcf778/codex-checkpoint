@@ -2403,3 +2403,34 @@ test('adaptive timeouts defer an unchanged retry, preserve corrections and allow
   assert.equal(step(8),null);
   assert.equal(calls.length,5);
 });
+
+test('scoped prompts resolve Git once per event and keep both snapshot files readable', () => {
+  const f = fixture(publicLine('keep the exact path'));
+  const probe = `
+    const cp = require('node:child_process');
+    const original = cp.spawnSync;
+    let probes = 0;
+    cp.spawnSync = (file, args, options) => {
+      if (args[0] === 'rev-parse') probes++;
+      return original(file, args, options);
+    };
+    const plugin = require(process.argv[1]);
+    const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+    const env = { ...process.env, astraProfile: {every: 3} };
+    plugin.handleHook(input, env);
+    const first = probes;
+    plugin.handleHook({...input, turn_id: 'again'}, env);
+    console.log(JSON.stringify([first, probes - first]));
+  `;
+  const event = f.event('UserPromptSubmit');
+  const result = spawnSync(process.execPath, ['-e', probe, runner], {
+    cwd:f.workspace, env:f.env, encoding:'utf8', input:JSON.stringify(event),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [1, 1]);
+  const ctx = checkpoint.resolveContext(event, f.env, false);
+  const current = fs.readFileSync(ctx.current, 'utf8');
+  assert.equal(JSON.parse(current).status, 'registered');
+  assert.equal(current.trim().split('\n').length, 1);
+  assert.equal(current, fs.readFileSync(path.join(ctx.history, 'generation-0000.json'), 'utf8'));
+});

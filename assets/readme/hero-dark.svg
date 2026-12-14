@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img">
+<title>Codex Checkpoint · Six compactions</title>
+<defs><pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1" fill="#303944"/></pattern></defs>
+<rect x="0" y="0" width="1200" height="520" rx="18" fill="#0d1117" stroke="none"/>
+<rect x="0" y="0" width="1200" height="520" rx="18" fill="url(#dots)" stroke="none"/>
+<text x="56" y="70" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="700" fill="#f0f6fc" text-anchor="start">Codex Checkpoint</text>
+<rect x="394" y="40" width="12" height="34" rx="2" fill="#49dbad" stroke="none"/>
+<text x="1142" y="66" font-family="Menlo, Consolas, monospace" font-size="19" font-weight="400" fill="#a8b2c1" text-anchor="end">github.com/wcf778/codex-checkpoint</text>
+<text x="54" y="174" font-family="Arial, Helvetica, sans-serif" font-size="68" font-weight="700" fill="#f0f6fc" text-anchor="start">Codex compacts the chat.</text>
+<text x="54" y="252" font-family="Arial, Helvetica, sans-serif" font-size="68" font-weight="700" fill="#a8b2c1" text-anchor="start">Keep the exact next step.</text>
+<text x="57" y="304" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="400" fill="#a8b2c1" text-anchor="start">Save a task note. Restore it once if the source still matches.</text>
+<rect x="56" y="349" width="352" height="137" rx="14" fill="#151b23" stroke="#303944"/>
+<text x="76" y="384" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="500" fill="#a8b2c1" text-anchor="start">Transcript bytes avoided</text>
+<text x="75" y="436" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700" fill="#49dbad" text-anchor="start">79.27%</text>
+<text x="76" y="466" font-family="Menlo, Consolas, monospace" font-size="18" font-weight="400" fill="#a8b2c1" text-anchor="start">6-compaction fixture</text>
+<rect x="424" y="349" width="352" height="137" rx="14" fill="#151b23" stroke="#303944"/>
+<text x="444" y="384" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="500" fill="#a8b2c1" text-anchor="start">Sidecar input reduction</text>
+<text x="443" y="436" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700" fill="#49dbad" text-anchor="start">54.67%</text>
+<text x="444" y="466" font-family="Menlo, Consolas, monospace" font-size="18" font-weight="400" fill="#a8b2c1" text-anchor="start">Projection fixture</text>
+<rect x="792" y="349" width="352" height="137" rx="14" fill="#151b23" stroke="#303944"/>
+<text x="812" y="384" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="500" fill="#a8b2c1" text-anchor="start">Extra model calls</text>
+<text x="811" y="436" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700" fill="#49dbad" text-anchor="start">0</text>
+<text x="812" y="466" font-family="Menlo, Consolas, monospace" font-size="18" font-weight="400" fill="#a8b2c1" text-anchor="start">Default hooks</text>
+</svg>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img">
+<title>Codex Checkpoint · 六轮压缩</title>
+<defs><pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1" fill="#dee3e9"/></pattern></defs>
+<rect x="0" y="0" width="1200" height="520" rx="18" fill="#ffffff" stroke="none"/>
+<rect x="0" y="0" width="1200" height="520" rx="18" fill="url(#dots)" stroke="none"/>
+<text x="56" y="70" font-family="Arial, Helvetica, sans-serif" font-size="37" font-weight="700" fill="#14171c" text-anchor="start">Codex Checkpoint</text>
+<rect x="394" y="40" width="12" height="34" rx="2" fill="#047e61" stroke="none"/>
+<text x="1142" y="66" font-family="Menlo, Consolas, monospace" font-size="19" font-weight="400" fill="#606877" text-anchor="end">github.com/wcf778/codex-checkpoint</text>
+<text x="54" y="174" font-family="Arial, Helvetica, sans-serif" font-size="68" font-weight="700" fill="#14171c" text-anchor="start">Codex 压缩对话。</text>
+<text x="54" y="252" font-family="Arial, Helvetica, sans-serif" font-size="68" font-weight="700" fill="#606877" text-anchor="start">下一步，留到压缩后。</text>
+<text x="57" y="304" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="400" fill="#606877" text-anchor="start">保存任务状态。压缩后核对来源，匹配时只恢复一次。</text>
+<rect x="56" y="349" width="352" height="137" rx="14" fill="#f7f9fa" stroke="#dee3e9"/>
+<text x="76" y="384" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="500" fill="#606877" text-anchor="start">会话处理字节减少</text>
+<text x="75" y="436" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700" fill="#047e61" text-anchor="start">79.27%</text>
+<text x="76" y="466" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#606877" text-anchor="start">六轮增量基准</text>
+<rect x="424" y="349" width="352" height="137" rx="14" fill="#f7f9fa" stroke="#dee3e9"/>
+<text x="444" y="384" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="500" fill="#606877" text-anchor="start">可选摘要输入字节减少</text>
+<text x="443" y="436" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700" fill="#047e61" text-anchor="start">54.67%</text>
+<text x="444" y="466" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#606877" text-anchor="start">投影样例</text>
+<rect x="792" y="349" width="352" height="137" rx="14" fill="#f7f9fa" stroke="#dee3e9"/>
+<text x="812" y="384" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="500" fill="#606877" text-anchor="start">额外模型调用</text>
+<text x="811" y="436" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="700" fill="#047e61" text-anchor="start">0</text>
+<text x="812" y="466" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="400" fill="#606877" text-anchor="start">默认钩子</text>
+</svg>

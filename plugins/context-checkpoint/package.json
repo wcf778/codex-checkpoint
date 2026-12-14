@@ -1,6 +1,6 @@
 {
   "name": "context-checkpoint-codex-plugin",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Deterministic compaction checkpoints with optional semantic recovery.",
   "license": "MIT",
@@ -14,10 +14,12 @@
     "benchmark": "node bench/benchmark.cjs",
     "benchmark:semantic": "node bench/semantic-quality.cjs",
     "check": "npm run lint && npm test && npm run benchmark",
-    "lint": "node scripts/lint.cjs && tsc -p tsconfig.json"
+    "lint": "node scripts/lint.cjs && tsc -p tsconfig.json",
+    "package": "node scripts/package.cjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "terser": "5.39.0",
     "typescript": "5.9.3"
   }
 }

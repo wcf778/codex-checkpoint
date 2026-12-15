@@ -132,3 +132,81 @@ test('operations: gc requires a missing workspace, exact ID, idle sessions and k
   assert.ok(fs.existsSync(f.transcript));
   assert.ok(fs.existsSync(f.workspace+'-moved'));
 });
+
+test('help works without a valid profile and never applies changes', () => {
+  const f = fixture();
+  const file = path.join(f.root,'context-checkpoint.json');
+  fs.writeFileSync(file,'{');
+  for (const args of [['--help'],['-h'],['init','--help','--apply'],['events','--help'],['gc','--help']]) {
+    const r = runCli(f,args);
+    assert.equal(r.status,0,r.stderr);
+    for (const name of ['doctor','init','sessions','status','show','show-context','history',
+      'semantic','refresh','record','events','prune','gc']) assert.ok(r.stdout.includes(name),name);
+    assert.match(r.stdout,/quota/);
+  }
+  assert.equal(fs.readFileSync(file,'utf8'),'{');
+  assert.match(runCli(f,['bogus']).stderr,/--help/);
+});
+
+test('init validates a preview and creates one private profile only on explicit apply', () => {
+  const f = fixture();
+  const file = path.join(f.root,'context-checkpoint.json');
+  const args = ['init','--root','.'];
+  const preview = report(runCli(f,args));
+  assert.equal(preview.created,false);
+  assert.equal(preview.config.model,'gpt-6.3-astra');
+  assert.equal(preview.config.strategy,'fixed');
+  assert.equal(preview.config.every,3);
+  assert.equal(fs.existsSync(file),false);
+  for (const bad of [[],['--root',f.transcript],['--root','missing'],['--root','.','--model','-flag'],
+      ['--root','.','--strategy','typo'],['--root','.','--every','1x'],['--root','.','--timeout-ms','150001'],
+      ['--root','.','--model','v1','--model','v2'],['--root','.','--typo','oops']]) {
+    assert.equal(runCli(f,['init',...bad,'--apply']).status,1);
+    assert.equal(fs.existsSync(file),false);
+  }
+  const other = path.join(f.root,'second project');
+  fs.mkdirSync(other);
+  const created = report(runCli(f,[...args,'--root',other,'--model','model:v1.2-mini','--every','5',
+    '--timeout-ms','25000','--apply']));
+  assert.equal(created.created,true);
+  const data = fs.readFileSync(file,'utf8');
+  if (process.platform!=='win32') assert.equal(fs.statSync(file).mode & 0o077,0);
+  assert.deepEqual(JSON.parse(data),created.config);
+  assert.deepEqual(created.config.roots,[fs.realpathSync(f.workspace),fs.realpathSync(other)]);
+  assert.deepEqual(astra.profile(f.event('PreCompact'),f.env),{every:5,summaryModel:'model:v1.2-mini',timeoutMs:25000});
+  assert.match(runCli(f,[...args,'--apply']).stderr,/already exists/);
+  assert.equal(fs.readFileSync(file,'utf8'),data);
+  assert.equal(fs.existsSync(f.data),false);
+});
+
+test('default, explicit and legacy model keys send identical JSON and instructions', () => {
+  const f = fixture(publicLine('Never publish the draft.'));
+  const file = path.join(f.root,'context-checkpoint.json');
+  const profile = patch => {
+    fs.writeFileSync(file,JSON.stringify({mode:'astra',roots:[f.workspace],every:3,...patch}));
+    return astra.profile(f.event('PreCompact'),f.env);
+  };
+  const model = 'gpt-6.3-astra';
+  const calls = [];
+  for (const patch of [{},{model},{summaryModel:model},{model,summaryModel:model}]) {
+    const session = 'test-'+calls.length;
+    complete(f,'same-turn',session,{...asEnv(f),astraProfile:profile(patch)},{
+      spawnSync(_bin,args,options) {
+        const out = args.indexOf('--output-last-message')+1;
+        fs.writeFileSync(args[out],JSON.stringify(semantic()));
+        calls.push({args:args.map((a,i)=>i===out ? 'OUTPUT' : a),stdin:options.input});
+        return {status:0};
+      }
+    });
+    assert.equal(readCurrent(f,session).sidecar.status,'completed');
+  }
+  assert.equal(calls.length,4);
+  for (const call of calls) assert.deepEqual(call,calls[0]);
+  assert.equal(JSON.parse(calls[0].stdin).recent[0].text,'Never publish the draft.');
+  assert.equal(calls[0].args.filter(a=>a.startsWith('model_instructions_file=')).length,1);
+  assert.equal(calls[0].args[calls[0].args.indexOf('--model')+1],model);
+  for (const id of ['a','a'.repeat(64),'Next_test:1.2-v3']) assert.equal(profile({model:id}).summaryModel,id);
+  for (const id of ['','a'.repeat(65),'--flag','a b','a/b','a\n','x"','x;y','../bad',true,5,null,['gpt-6.3-astra']]) {
+    assert.throws(()=>profile({model:id}),/invalid model ID/);
+  }
+});

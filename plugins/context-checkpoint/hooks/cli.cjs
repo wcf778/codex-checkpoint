@@ -5,6 +5,7 @@
 /** @typedef {import('./types').Context} Context */
 
 const fs = require('node:fs');
+const settings = require('./settings.cjs');
 const path = require('node:path');
 const { schema, total, validateSemantic } = require('./contract.cjs');
 const { errorCode, now, readJson, writeJson, withLock, historyPath, listSessions, directorySize } = require('./storage.cjs');
@@ -38,9 +39,89 @@ function option(argv, name) {
   return index === -1 ? null : argv[index + 1];
 }
 
+const help = `Usage: node context-checkpoint.cjs COMMAND [options]
+  doctor                         Check runtime and user configuration
+  init --root DIR [--root DIR ...] [--model ID] [--every N] [--timeout-ms N]
+       [--strategy fixed|adaptive] [--apply]
+                                 Preview automatic summaries for these roots.
+                                 --apply creates a new user config and enables
+                                 future model calls that may consume quota.
+  sessions [--storage | --discover]
+  status | history | show [--generation N] | show-context
+  refresh [--schema | --input FILE]   Save a note (default input is stdin)
+  semantic --input FILE              Replace a committed note
+  record [--schema] | events         Add an event from stdin or read the journal
+  prune --thread-id ID [--keep N] [--apply]
+  gc [--orphan-workspace FULL_ID [--apply]]
+Select a thread with --thread-id ID. Cleanup defaults to preview.
+`;
+
+/** @param {string[]} args @param {Env} env */
+function init(args, env) {
+  /** @type {string[]} */
+  const roots = [];
+  /** @type {Map<string,string>} */
+  const options = new Map();
+  const apply = args.at(-1)==='--apply';
+  const flags = apply ? args.slice(0,-1) : args;
+  for (let i=0; i<flags.length; i+=2) {
+    const key = flags[i], value = flags[i+1];
+    if (!value || value.startsWith('--')) throw Error('missing value for '+key);
+    if (key==='--root') {
+      const dir = fs.realpathSync(value);
+      if (!fs.statSync(dir).isDirectory()) throw Error('expected a project directory');
+      if (!roots.includes(dir)) roots.push(dir);
+      continue;
+    }
+    if (!['--every','--strategy','--model','--timeout-ms'].includes(key) || options.has(key)) {
+      throw Error('unexpected or repeated option '+key);
+    }
+    if ((key==='--every' || key==='--timeout-ms') && !/^[1-9]\d*$/.test(value)) throw Error('invalid '+key);
+    options.set(key,value);
+  }
+  if (!roots.length) throw Error('init requires --root DIR (see --help)');
+  const config = {mode:'astra', roots, every:Number(options.get('--every') ?? 3),
+    strategy:options.get('--strategy') ?? 'fixed', model:options.get('--model') ?? settings.DEFAULT_MODEL,
+    timeoutMs:Number(options.get('--timeout-ms') ?? settings.DEFAULT_TIMEOUT), fallback:'local'};
+  settings.validateConfig(config);
+  if (config.strategy==='adaptive') settings.sqlite();
+  const file = settings.configPath(env);
+  if (apply) {
+    fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
+    // Publish only a fully written file and never replace an existing config.
+    const temp = fs.mkdtempSync(file+'.');
+    const draft = path.join(temp,'config.json');
+    try {
+      fs.writeFileSync(draft,JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600});
+      fs.linkSync(draft,file);
+    } catch (error) {
+      if (errorCode(error)==='EEXIST') throw Error('context-checkpoint.json already exists, use doctor to inspect it');
+      throw error;
+    } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+  }
+  return {file,created:apply,config,notice:'Automatic summaries may consume model quota.'};
+}
+
 /** @param {string[]} argv @param {Env} env */
 function runCli(argv, env) {
   const command = argv[0];
+  if (command==='help' || argv.includes('--help') || argv.includes('-h')) {
+    process.stdout.write(help);
+    return;
+  }
+  if (!['init','doctor','sessions','status','history','show','show-context','refresh','semantic','record','events','prune','gc'].includes(command)) {
+    throw Error('unknown command, use --help');
+  }
+  if (command==='doctor' || command==='init') {
+    const result = command==='doctor' ? settings.doctor(env) : init(argv.slice(1),env);
+    process.stdout.write(JSON.stringify(result,null,2)+'\n');
+    if ('ok' in result && !result.ok) process.exitCode = 1;
+    return;
+  }
+  if (['events','record'].includes(command) && !argv.includes('--schema')) settings.sqlite();
+  // CLI shells may lack PLUGIN_DATA. Use the same storage as the scoped hooks.
+  const scoped = settings.profile({cwd:process.cwd()},env,true);
+  if (scoped) env = {...env,astraProfile:scoped,PLUGIN_DATA:undefined};
   if (command === 'prune' || command === 'gc') {
     process.stdout.write(JSON.stringify(require('./maintenance.cjs').maintenance(argv,env),null,2)+'\n');
     return;

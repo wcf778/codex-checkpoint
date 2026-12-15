@@ -20,7 +20,7 @@ codex plugin list --marketplace context-checkpoint
 
 Look for `installed, enabled`. Restart Codex, review and trust the [four hooks](plugins/context-checkpoint/hooks/hooks.json), then start a new thread.
 
-For a local setup, replace the repository name in the first command with a local checkout path, or download [context-checkpoint-0.7.1.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip) (with [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/SHA256SUMS)) and extract it. Keep the local directory in place.
+For a local setup, replace the repository name in the first command with a local checkout path, or download [context-checkpoint-0.7.3.zip](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.3/context-checkpoint-0.7.3.zip) (with [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.3/SHA256SUMS)) and extract it. Keep the local directory in place.
 
 Update and uninstall:
 * **Update (GitHub)**: Run `codex plugin marketplace upgrade context-checkpoint`, reinstall with `codex plugin add context-checkpoint@context-checkpoint`, and re-verify hook trust.
@@ -57,6 +57,7 @@ Run commands from the target workspace to inspect state or update a handoff note
 
 ```sh
 runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
+node "$runner" --help
 node "$runner" doctor
 node "$runner" sessions --storage
 node "$runner" status --thread-id "<selector>"
@@ -70,6 +71,7 @@ node "$runner" show-context --thread-id "<selector>"
 | `show` / `show --generation 1` | Read the current report or a specific generation |
 | `show-context` | Preview text prepared for the host |
 | `refresh --schema` / `refresh` | Inspect note schema, write JSON from stdin, and read back to verify |
+| `init --root .` | Preview automatic summaries for this project. Append `--apply` to create the user configuration. Existing files are never overwritten. |
 | `doctor` | Check Node, hook manifest, configuration, Codex path and SQLite support |
 | `prune --thread-id ID --keep 12` | Preview older entries eligible for removal, keeping 12 generations and uncovered raw deltas |
 | `gc` / `gc --orphan-workspace FULL_ID` | List missing workspaces or preview deleting all checkpoints for one |
@@ -80,7 +82,7 @@ Cleanup defaults to preview. Confirm drives are mounted and data is disposable b
 
 ### Scoped automatic summaries (optional, billable)
 
-Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.codex/context-checkpoint.json`) for `main` (`0.7.2`):
+Run `node "$runner" init --root .` in the target directory. Repeat `--root` to add more projects. Review the preview before adding `--apply` to enable future model calls. If a configuration exists, edit `$CODEX_HOME/context-checkpoint.json` (usually `~/.codex/context-checkpoint.json`) and run `doctor`.
 
 ```json
 {
@@ -95,9 +97,9 @@ Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.cod
 ```
 
 * Root conversations under the listed directories attempt a summary on compactions **1, 4, 7, …**; a fresh manual note takes precedence.
-* `model` (alias `summaryModel`) accepts `gpt-6.3-astra` or `gpt-6.2-sol` (low reasoning effort with [short instructions](plugins/context-checkpoint/hooks/summary.txt)).
+* `model` (alias `summaryModel`) defaults to `gpt-6.3-astra`. Both implicit and explicit selections use low reasoning effort and [the same instructions](plugins/context-checkpoint/hooks/summary.txt). Configuration tests also cover `gpt-6.2-sol`. IDs must start with an ASCII letter or digit and contain 1–64 ASCII letters, digits or `._:-`. Syntax checks cannot confirm model access.
 * `timeoutMs` accepts integers from 1 to 150000 and defaults to 90000. Adaptive mode and the `record` and `events` commands require `node:sqlite`.
-* The **v0.7.1 slim package** ignores model, timeout and `fallback` settings, and skips unlisted directories.
+* `fallback: "local"` keeps local references outside the selected roots. Adaptive mode prioritizes explicit corrections and constraints. Other discussion can still trigger a later age-based refresh.
 
 ### Storage and privacy
 
@@ -110,11 +112,13 @@ Configure target roots in `$CODEX_HOME/context-checkpoint.json` (usually `~/.cod
 | Setup | Extra disk | Median prompt hook |
 |---|---:|---:|
 | Codex alone | 0 B | — |
-| Checkpoint v0.7.1 slim | 144 KiB | 115.8 ms |
-| Context Mode 2.2.20 | 6.89 MiB | 97.9 ms |
-| Slim with search adapter dependencies | 33.51 MiB | 117.8 ms |
+| Checkpoint v0.7.1 | 144 KiB | 74.76 ms |
+| Checkpoint v0.7.2 | 176 KiB | 64.00 ms |
+| Checkpoint v0.7.3 | 176 KiB | 64.33 ms |
+| Context Mode 2.2.20 | 6.89 MiB | 65.06 ms |
+| v0.7.3 with adapter dependencies | 33.54 MiB | 63.82 ms |
 
-Measured installed plugin files on macOS with 11 runs per hook, including Node startup and excluding model responses and MCP startup. [Samples](bench/footprint-0.7.1.json) · [Script](scripts/footprint.py)
+On one Mac, we rotated the slim releases and Context Mode through one warm-up and 21 timed prompts each in an idle Git project with no pending recovery or automatic summaries. Times include Node startup and exclude model responses and MCP startup. Disk usage counts allocated plugin files. A separate probe counted two `git rev-parse` calls per prompt in v0.7.1 and zero in v0.7.2 and v0.7.3. [Samples](bench/footprint-0.7.3.json) · [Script](scripts/footprint.py)
 
 ![Synthetic tests reduced transcript bytes by 79.27%, summary input bytes by 54.67% and repeat log reads by 50%](assets/readme/bytes.png)
 

@@ -248,8 +248,8 @@ test('summary override is user-scoped, bounded and retains the read-only sandbox
   const cfg=path.join(f.root,'context-checkpoint.json');
   const configure=summaryModel=>fs.writeFileSync(cfg,JSON.stringify({mode:'astra',roots:[f.workspace],every:3,summaryModel}));
   const input=f.event('PreCompact');
-  configure('unapproved');
-  assert.throws(()=>astra.profile(input,f.env),/unknown summary model/);
+  configure('--bad-flag');
+  assert.throws(()=>astra.profile(input,f.env),/invalid model ID/);
   configure('gpt-6.2-sol');
   const env={...asEnv(f),astraProfile:astra.profile(input,f.env)};
   assert.equal(astra.profile({...input,agent_id:'nested'},env),null);
@@ -266,4 +266,33 @@ test('summary override is user-scoped, bounded and retains the read-only sandbox
   }});
   assert.equal(readCurrent(f).sidecar.status,'completed');
   assert.equal(readCurrent(f).sidecar.model,'gpt-6.2-sol');
+});
+
+test('adaptive corrections distinguish technical discussion from changes of direction', () => {
+  const {decide}=require('../hooks/policy.cjs');
+  const ordinary = ['What does MUST mean in this spec?', 'The parser must receive JSON.', 'Why use TCP instead of UDP?', 'The log contains a correction factor.', 'This is a freeze test.', 'Instead of a loop, would recursion help?', '为什么不要这样做？', '这篇文章说不要修改配置。',
+    '解释一下“必须”的含义。',
+    '这个接口是否必须兼容？',
+    '要不要再测一次？',
+    '这个冻结算法是什么？'];
+  const urgent = ['We must keep the API',
+    'Do not publish this build',
+    'Please correct the version',
+    'Use B instead of A',
+    'Switch to revision 4',
+    'Correction: reverse the sign',
+    '改为 B',
+    '请把目标从 1310 切到 1550',
+    '不要发布',
+    '必须保留输入精度',
+    '以 R4 为准',
+    '取消之前的决定'];
+  for (const text of ordinary) {
+    assert.equal(decide(1,1,[],[text]),null,text);
+    assert.equal(decide(1,3,[],[text]),'age',text);
+  }
+  for (const text of urgent) assert.equal(decide(1,1,[],[text]),'correction',text);
+  assert.equal(decide(1,1,[],['Status? Do not publish.']),'correction');
+  assert.equal(decide(1,1,[],['第一步完成。请改用 B。']),'correction');
+  assert.equal(decide(1,1,[],['```\nDo not publish\n```']),null);
 });

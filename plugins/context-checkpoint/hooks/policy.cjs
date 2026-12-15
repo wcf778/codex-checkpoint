@@ -19,8 +19,19 @@ function parseChange(value) {
 
 /** @param {string} text */
 function isCorrection(text) {
-  return /纠正|改为|撤销|不再|禁止|必须|仅限|冻结|换版|更正|不要|改用|切换?到|以.+为准/.test(text) ||
-    /\b(?:instead|must|freeze|supersedes?|correction|switch to|replace .+ with)\b|^\s*(?:please\s+)?correct\s+(?:the|my|this|that)\b/i.test(text);
+  // A keyword inside a technical discussion should not invalidate the last note.
+  const clauses = text.replace(/~~~[\s\S]*?~~~|```[\s\S]*?```/g,' ')
+    .split(/(?<=[。！？!?；;\n])|(?<=\.)\s+/u);
+  return clauses.some(raw => {
+    const line = raw.trim().replace(/^[-*]\s+|^\d+[.)、]\s*/, '');
+    if (!line || /[?？]$/.test(line)) return false;
+    if (/^(?:请(?:你)?|帮我|现在)?(?:纠正|更正|改为|改用|撤销|不再|不要|禁止|必须|仅限|冻结|换版|切换?到|取消之前|以.{1,80}为准)/u.test(line)) return true;
+    if (/^(?:(?:请|帮我)?(?:把|将)|目标|版本|方案|约束|要求|设计|版图|注意[，：,:])[^。！？\n]{0,80}(?:改为|改用|切换?到|换成|不要|必须|冻结)/u.test(line)) return true;
+    const request = line.replace(/^please\s+/i,'');
+    return /^(?:correction\s*[:：]|(?:we |you )?must\s+|do not\s+|don't\s+)/i.test(request)
+      || /^(?:correct\s+(?:the|my|this|that)\b|switch to\s+|freeze\s+(?:the |this )|replace .+ with\s+)/i.test(request)
+      || /^(?:use .+ instead\b|instead(?: of .+?)?,\s*(?:use|keep|switch|replace|set)\b)/i.test(request);
+  });
 }
 
 /** @param {number} completed @param {number} age @param {Change[]} events @param {string[]} users */

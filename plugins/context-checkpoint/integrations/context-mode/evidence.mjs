@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import manifest from './package.json' with { type: 'json' };
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -100,7 +101,7 @@ function scan(s, query, target) {
 
 /** @param {Source} s */
 async function connect(s) {
-  const client = new Client({name:'checkpoint-evidence', version:'0.7.2'});
+  const client = new Client({name:'checkpoint-evidence', version:manifest.version});
   /** @type {Record<string,string>} */
   const env = {HOME:s.directory,USERPROFILE:s.directory,PATH:process.env.PATH || ''};
   for (const k of ['SystemRoot','TMPDIR','TEMP','LANG']) if (process.env[k]) env[k]=process.env[k];

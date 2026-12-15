@@ -20,7 +20,7 @@ codex plugin list --marketplace context-checkpoint
 
 确认显示 `installed, enabled`。重启 Codex，审阅并信任[四个钩子](plugins/context-checkpoint/hooks/hooks.json)，然后打开新线程。
 
-本地安装时，把第一条命令的仓库名换成仓库绝对路径，或下载 [v0.7.1 精简包](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/context-checkpoint-0.7.1.zip)（附带 [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.1/SHA256SUMS)）解压后使用。保留所用本地目录。
+本地安装时，把第一条命令的仓库名换成仓库绝对路径，或下载 [v0.7.3 精简包](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.3/context-checkpoint-0.7.3.zip)（附带 [SHA256SUMS](https://github.com/wcf778/codex-checkpoint/releases/download/v0.7.3/SHA256SUMS)）解压后使用。保留所用本地目录。
 
 更新与卸载：
 * **更新（GitHub）**：运行 `codex plugin marketplace upgrade context-checkpoint` 后重新 `codex plugin add context-checkpoint@context-checkpoint`，并重新确认钩子信任。
@@ -57,6 +57,7 @@ outputs/run.log 的结果是 -0.00420。Windows 尚未验证。
 
 ```sh
 runner="/absolute/path/to/plugins/context-checkpoint/hooks/context-checkpoint.cjs"
+node "$runner" --help
 node "$runner" doctor
 node "$runner" sessions --storage
 node "$runner" status --thread-id "<selector>"
@@ -70,6 +71,7 @@ node "$runner" show-context --thread-id "<selector>"
 | `show` / `show --generation 1` | 查看当前报告或指定代次记录 |
 | `show-context` | 预览准备注入宿主的文本 |
 | `refresh --schema` / `refresh` | 查看摘要格式，从标准输入写入 JSON 并读回校验 |
+| `init --root .` | 预览当前项目的自动摘要配置。加 `--apply` 创建用户配置，已有文件不会被覆盖 |
 | `doctor` | 检查 Node、钩子清单、配置、Codex 路径和 SQLite 支持 |
 | `prune --thread-id ID --keep 12` | 预览可清理的旧记录，保留最近 12 代及未覆盖的原始增量 |
 | `gc` / `gc --orphan-workspace 完整ID` | 列出原目录已消失的工作区，或预览删除其中一个工作区的全部检查点 |
@@ -80,7 +82,7 @@ node "$runner" show-context --thread-id "<selector>"
 
 ### 指定项目自动摘要（可选，消耗额度）
 
-在 `$CODEX_HOME/context-checkpoint.json`（默认 `~/.codex/context-checkpoint.json`）配置目标目录（适用于 `main` 的 `0.7.2`）：
+在目标目录运行 `node "$runner" init --root .` 预览配置，可重复使用 `--root` 指定多个项目。确认范围和额度后再加 `--apply`。已有配置请直接编辑 `$CODEX_HOME/context-checkpoint.json`（默认 `~/.codex/context-checkpoint.json`），再运行 `doctor` 检查。
 
 ```json
 {
@@ -95,9 +97,9 @@ node "$runner" show-context --thread-id "<selector>"
 ```
 
 * 仅匹配目录及子目录下的主会话会在第 **1、4、7…** 次压缩时尝试生成摘要；手动摘要优先。
-* `model`（兼容旧名 `summaryModel`）可选 `gpt-6.3-astra` 或 `gpt-6.2-sol`（低推理强度，使用[精简指令](plugins/context-checkpoint/hooks/summary.txt)）。
+* `model`（兼容旧名 `summaryModel`）默认使用 `gpt-6.3-astra`。省略或显式填写模型均使用低推理强度和[同一份指令](plugins/context-checkpoint/hooks/summary.txt)。已测试两种配置路径，包括 `gpt-6.2-sol`。其他模型 ID 须为 1–64 位英文字母、数字或 `._:-`，首位为字母或数字。格式检查无法确认账号是否支持该模型。
 * `timeoutMs` 为 1–150000 的整数，默认 90000。`adaptive` 策略和 `record`、`events` 命令需要 `node:sqlite`。
-* **v0.7.1 精简包**会忽略模型、超时和 `fallback` 设置，且会跳过范围外目录。
+* `fallback: "local"` 让范围外的目录只保存本地引用。自适应模式优先识别明确纠偏和约束，普通讨论仍参与后续的定期刷新。
 
 ### 存储与隐私
 
@@ -107,14 +109,16 @@ node "$runner" show-context --thread-id "<selector>"
 
 ## 占用与基准测试
 
-| 配置 | 额外磁盘占用 | 单次提示钩子中位耗时 |
+| 配置 | 额外磁盘占用 | 提示钩子中位耗时 |
 |---|---:|---:|
 | 原生 Codex | 0 B | — |
-| Checkpoint v0.7.1 精简包 | 144 KiB | 115.8 ms |
-| Context Mode 2.2.20 | 6.89 MiB | 97.9 ms |
-| 精简包加检索适配器依赖 | 33.51 MiB | 117.8 ms |
+| Checkpoint v0.7.1 | 144 KiB | 74.76 ms |
+| Checkpoint v0.7.2 | 176 KiB | 64.00 ms |
+| Checkpoint v0.7.3 | 176 KiB | 64.33 ms |
+| Context Mode 2.2.20 | 6.89 MiB | 65.06 ms |
+| v0.7.3 加检索适配器依赖 | 33.54 MiB | 63.82 ms |
 
-在 macOS 上测量已安装插件目录，各钩子执行 11 次（含 Node 启动，不含模型响应与 MCP 启动）。[原始数据](bench/footprint-0.7.1.json) · [测量脚本](scripts/footprint.py)
+macOS 同机交替运行各版本精简包和 Context Mode，每组预热 1 次、计时 21 次。使用空闲的 Git 项目，关闭自动摘要，无待恢复项。计时包含 Node 启动，排除模型响应和 MCP 启动。磁盘占用为安装目录的分配空间。独立探测显示每次提示的 `git rev-parse` 调用从 v0.7.1 的 2 次降至 v0.7.2 和 v0.7.3 的 0 次。[原始样本](bench/footprint-0.7.3.json) · [复测脚本](scripts/footprint.py)
 
 ![合成测试中，会话增量、摘要输入和重复日志查询的字节数分别减少 79.27%、54.67% 和 50%](assets/readme/bytes-zh.png)
 

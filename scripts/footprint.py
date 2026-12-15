@@ -1,4 +1,7 @@
-"""Measure isolated Codex plugin directories and direct UserPromptSubmit commands."""
+"""Run footprint.py CURRENT_MARKET [OLDER_MARKET ...] on extracted slim releases.
+
+Install the pinned adapter dependencies first. Each arm gets its own Codex home.
+"""
 import json
 import os
 from pathlib import Path
@@ -13,7 +16,7 @@ REPO = Path(__file__).resolve().parents[1]
 CORE = "context-checkpoint"
 UPSTREAM = "context-mode"
 ADAPTER = Path("integrations/context-mode")
-ROUNDS = 11
+ROUNDS = 21
 
 
 def sizes(root):
@@ -25,6 +28,8 @@ def sizes(root):
 def run(command, cwd, env, data=""):
     result = subprocess.run(command, cwd=cwd, env=env, input=data, capture_output=True,
                             text=True, check=True, timeout=60)
+    if result.stderr and "context-checkpoint:" in result.stderr:
+        raise RuntimeError(result.stderr)
     return result.stdout
 
 
@@ -53,7 +58,22 @@ def setup(tmp, name, package, project):
     return plugin,env
 
 
-def measure(market, tmp):
+def probe(env, project, event):
+    # Separate process so instrumentation never enters the timing samples.
+    code = """
+    const proc = require('node:child_process'), spawn = proc.spawnSync;
+    let calls = 0;
+    proc.spawnSync = (bin, args, opts) => {
+        if (require('node:path').basename(bin) === 'git' && args[0] === 'rev-parse') calls++;
+        return spawn(bin, args, opts);
+    };
+    require(process.env.PLUGIN_ROOT + '/hooks/context-checkpoint.cjs').main();
+    console.log(calls);
+    """
+    return int(run(["node", "-e", code], project, env, json.dumps(event)))
+
+
+def measure(market, tmp, older=()):
     project = tmp / "project"
     subprocess.run(["git","init","-q",project],check=True)
     transcript = tmp / "sample.jsonl"
@@ -65,6 +85,12 @@ def measure(market, tmp):
     if json.loads((cm / "package.json").read_text())["version"] != "2.2.20":
         raise RuntimeError("Use the pinned Context Mode package")
     configs = {"native":None,"slim":slim,"context-mode":cm,"slim+adapter":slim}
+    for previous in older:
+        package = previous / "plugins" / CORE
+        version = json.loads((package / ".codex-plugin/plugin.json").read_text())["version"]
+        if not version.replace(".", "").isdigit():
+            raise ValueError("Expected a numbered release")
+        configs["slim-"+version] = package
     arms = {name:setup(tmp,name,pkg,project) for name,pkg in configs.items()}
     # Optional dependencies belong to the adapter installation only.
     subprocess.run(["npm","ci","--ignore-scripts","--no-audit","--no-fund"],
@@ -77,6 +103,9 @@ def measure(market, tmp):
         hooks = json.loads((root / meta.get("hooks","hooks/hooks.json")).read_text())
         stats[name].update(version=meta["version"],hooks=list(hooks["hooks"]),
                            mcp=int("mcpServers" in meta))
+    for name, (root, env) in arms.items():
+        if name.startswith("slim"):
+            stats[name]["idle_git_rev_parse"] = probe(env, project, event)
     times = {k:[] for k in arms if k!="native"}
     order = list(times)
     for i in range(ROUNDS+1):
@@ -91,9 +120,14 @@ def measure(market, tmp):
                 times[name].append(round((time.monotonic()-start)*1000,2))
     for name,samples in times.items():
         stats[name].update(samples_ms=samples,median_ms=statistics.median(samples))
+    stats["measurement"] = dict(rounds=ROUNDS, warmups=1, platform=sys.platform,
+                                node=run(["node","--version"],project,arms["native"][1]).strip(),
+                                codex=run(["codex","--version"],project,arms["native"][1]).strip(),
+                                event="UserPromptSubmit", pending=False, automatic_summary=False)
     return stats
 
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as folder:
-        print(json.dumps(measure(Path(sys.argv[1]).resolve(),Path(folder).resolve()),indent=2))
+        print(json.dumps(measure(Path(sys.argv[1]).resolve(), Path(folder).resolve(),
+                                 [Path(p).resolve() for p in sys.argv[2:]]),indent=2))

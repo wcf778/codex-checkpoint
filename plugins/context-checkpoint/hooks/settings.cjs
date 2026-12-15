@@ -30,12 +30,16 @@ function configPath(env) {
 function configuration(env) {
   const file = configPath(env);
   if (!fs.existsSync(file)) return;
-  /** @param {string} reason */
-  const invalid = (reason) => new Error('invalid context-checkpoint.json: '+reason);
-  /** @type {{mode:string,roots:string[],every:number,strategy?:string,fallback?:string,model?:string,summaryModel?:string,timeoutMs?:number}} */
   let config;
   try { config = JSON.parse(fs.readFileSync(file,'utf8')); }
-  catch { throw invalid('expected a readable JSON object'); }
+  catch { throw Error('invalid context-checkpoint.json: expected a readable JSON object'); }
+  return validateConfig(config);
+}
+
+/** @param {{mode:string,roots:string[],every:number,strategy?:string,fallback?:string,model?:string,summaryModel?:string,timeoutMs?:number}} config */
+function validateConfig(config) {
+  /** @param {string} reason */
+  const invalid = (reason) => new Error('invalid context-checkpoint.json: '+reason);
   if (config?.mode !== 'astra') throw invalid('mode must be astra');
   for (const key of Object.keys(config)) if (!fields.has(key)) throw invalid('unknown field '+key);
   if (!Array.isArray(config.roots) || !config.roots.length ||
@@ -49,7 +53,9 @@ function configuration(env) {
     throw invalid('model and summaryModel disagree');
   }
   const model = config.model===undefined ? config.summaryModel : config.model;
-  if (model!==undefined && ![DEFAULT_MODEL,'gpt-6.2-sol'].includes(model)) throw invalid('unknown summary model');
+  if (model!==undefined && (typeof model!=='string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(model))) {
+    throw invalid('invalid model ID (1-64 characters, start with a letter or digit, then letters, digits, . _ : -)');
+  }
   // The host stops PreCompact after 180 s. Reserve time to commit local state.
   if (config.timeoutMs!==undefined && (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs<1 || config.timeoutMs>150000)) {
     throw invalid('timeoutMs must be an integer from 1 to 150000');
@@ -115,4 +121,4 @@ function doctor(env) {
     pluginRoot:Boolean(env.PLUGIN_ROOT),pluginData:Boolean(env.PLUGIN_DATA),scope,errors};
 }
 
-module.exports = { profile, doctor, sqlite, DEFAULT_MODEL, DEFAULT_TIMEOUT };
+module.exports = { profile, doctor, sqlite, configPath, validateConfig, DEFAULT_MODEL, DEFAULT_TIMEOUT };

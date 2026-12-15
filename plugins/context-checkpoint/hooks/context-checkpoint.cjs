@@ -17,7 +17,6 @@ const { emptySemantic, renderMarkdown, renderRestoreContext, writeCheckpoint } =
 const { shouldRunSidecar, runSidecar } = require('./sidecar.cjs');
 const { clearRecovery, writeRecoveryState, reconcileCompletedCheckpoint, finishCheckpoint, handlePostCompact, deliverRecovery, clearManualSemanticAnchor } = require('./recovery.cjs');
 const { summarizeCheckpoint } = require('./summarizer.cjs');
-const { runCli } = require('./cli.cjs');
 
 const SCHEMA_VERSION = 1;
 
@@ -163,21 +162,8 @@ function handleHook(input, env = process.env, deps = {}) {
 
 /** @param {Env} env */
 function main(argv = process.argv.slice(2), env = process.env) {
-  const cli = ['doctor', 'prune', 'gc', 'sessions', 'status', 'show', 'show-context', 'history', 'semantic', 'refresh', 'record', 'events'].includes(argv[0]);
   try {
-    // Skill shells may lack PLUGIN_DATA. Scoped hooks and the CLI must select
-    // the same user-level workspace even when launched by different hosts.
-    if (argv[0] === 'doctor') {
-      const report = require('./settings.cjs').doctor(env);
-      process.stdout.write(JSON.stringify(report, null, 2)+'\n');
-      if (!report.ok) process.exitCode = 1;
-      return;
-    }
-    if (cli) {
-      if (['events','record'].includes(argv[0]) && !argv.includes('--schema')) require('./settings.cjs').sqlite();
-      const scoped = astra.profile({cwd: process.cwd()}, env, true);
-      return runCli(argv, scoped ? { ...env, astraProfile:scoped, PLUGIN_DATA: undefined } : env);
-    }
+    if (argv.length) return require('./cli.cjs').runCli(argv, env);
     if (env.CONTEXT_CHECKPOINT_HOOK_ACTIVE === '1') return;
     const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     const selected = astra.profile(input, env);
@@ -193,7 +179,7 @@ function main(argv = process.argv.slice(2), env = process.env) {
     }
   } catch (error) {
     process.stderr.write(`context-checkpoint: ${message(error)}\n`);
-    if (cli) process.exitCode = 1;
+    if (argv.length) process.exitCode = 1;
   }
 }
 
